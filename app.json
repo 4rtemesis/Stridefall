@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "Stridefall",
+    "slug": "stridefall",
+    "scheme": "stridefall",
+    "plugins": [
+      "react-native-health-connect",
+      "expo-sqlite",
+      "expo-router",
+      "./plugins/withLocalStepData",
+      ["expo-dev-client", { "launchMode": "launcher" }]
+    ],
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.stridefall.app",
+      "allowBackup": false,
+      "permissions": [
+        "android.permission.health.READ_STEPS"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}
