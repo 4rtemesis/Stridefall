@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { readAvailableCharge, spendCharge, withLedgerTransaction } from '../steps/ledger';
 import type { Dungeon } from './definition';
-import { beginNextRun, buyUpgrade, migrateHollowStairProgress, resolveAttack, startDungeon, strike, weaponUpgradeBonus, type Attack, type Progress, type Upgrade } from './progression';
+import { beginNextRun, buyUpgrade, migrateHollowStairProgress, resolveAttack, restartFromScratch, startDungeon, strike, weaponUpgradeBonus, type Attack, type Progress, type Upgrade } from './progression';
 
 type SavedProgress = Omit<Progress, 'gold' | 'cooldowns' | 'weaponBonus'> & {
   gold: number | null;
@@ -114,6 +114,15 @@ export function replayDungeon(dungeon: Dungeon, provider: string) {
     const nextRun = beginNextRun(dungeon, current);
     if (nextRun !== current) await save(db, dungeon, provider, nextRun);
     return nextRun;
+  });
+}
+
+export function resetDungeon(dungeon: Dungeon, provider: string) {
+  return withLedgerTransaction(async (db) => {
+    const current = await load(db, dungeon, provider);
+    const reset = restartFromScratch(dungeon, current);
+    await save(db, dungeon, provider, reset);
+    return reset;
   });
 }
 

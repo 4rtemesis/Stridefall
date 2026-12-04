@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, AppState, BackHandler, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, AppState, BackHandler, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { openHealthConnectSettings } from 'react-native-health-connect';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { hollowStair } from '../dungeon/definition';
 import { abilities, attackDamage, currentEncounter, getLevel, maxRage, previewUpgrade, ultimateDamage, upgradeCost, upgrades, xpPerLevel, type Ability, type Attack, type Progress, type Upgrade } from '../dungeon/progression';
-import { attack, loadDungeon, purchaseUpgrade, replayDungeon } from '../dungeon/save';
+import { attack, loadDungeon, purchaseUpgrade, replayDungeon, resetDungeon } from '../dungeon/save';
 import { healthConnect } from '../steps/healthConnect';
 import { createMockStepProvider } from '../steps/mock';
 import { syncSteps, type StepSnapshot } from '../steps/sync';
@@ -104,10 +104,11 @@ export default function DungeonScreen() {
     }
   }
 
-  async function replay() {
+  async function startRun(fromScratch = false) {
     try {
-      const nextRun = await replayDungeon(hollowStair, provider.id);
+      const nextRun = await (fromScratch ? resetDungeon : replayDungeon)(hollowStair, provider.id);
       setProgress(nextRun);
+      if (fromScratch) setShopOpen(false);
       setMessage('');
       clearTimeout(damageTimer.current);
       clearTimeout(rewardTimer.current);
@@ -116,6 +117,17 @@ export default function DungeonScreen() {
     } catch {
       setMessage('Could not start another run. Try again.');
     }
+  }
+
+  function confirmRestart() {
+    Alert.alert(
+      'Restart from scratch?',
+      'This returns you to Floor 1 at level 1 and clears XP, gold, upgrades, and rage. You keep your step charge.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Restart', style: 'destructive', onPress: () => void startRun(true) },
+      ],
+    );
   }
 
   useEffect(() => {
@@ -244,6 +256,7 @@ export default function DungeonScreen() {
               {shopOpen && (
                 <ScrollView style={styles.shop} contentContainerStyle={styles.shopContent}>
                   <Text accessibilityRole="header" style={styles.stat}>Upgrades</Text>
+                  <Action compact title="Restart from scratch" onPress={confirmRestart} />
                   {upgradeOptions.map((option) => {
                     const item = upgrades[option];
                     const cost = upgradeCost(progress, option);
@@ -275,7 +288,7 @@ export default function DungeonScreen() {
                 )}
                 {progress.hp === 0 && (
                   <View style={styles.replayAction}>
-                    <Action compact title="Run again" onPress={() => void replay()} />
+                    <Action compact title="Run again" onPress={() => void startRun()} />
                   </View>
                 )}
                 <Action

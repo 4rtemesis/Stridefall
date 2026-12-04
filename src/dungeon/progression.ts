@@ -106,6 +106,10 @@ export function beginNextRun(dungeon: Dungeon, progress: Progress): Progress {
   return { ...progress, floorId, encounterId, hp, rage: 0, runNumber: progress.runNumber + 1 };
 }
 
+export function restartFromScratch(dungeon: Dungeon, progress: Progress): Progress {
+  return { ...startDungeon(dungeon), runNumber: progress.runNumber + 1 };
+}
+
 export function currentEncounter(dungeon: Dungeon, progress: Progress) {
   const floorIndex = dungeon.floors.findIndex(({ id }) => id === progress.floorId);
   const floor = dungeon.floors[floorIndex];

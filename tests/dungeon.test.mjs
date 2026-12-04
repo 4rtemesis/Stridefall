@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hollowStair } from '../src/dungeon/definition.ts';
-import { abilities, attackDamage, beginNextRun, buyUpgrade, currentEncounter, maxRage, migrateHollowStairProgress, resolveAttack, startDungeon, strike, ultimateDamage } from '../src/dungeon/progression.ts';
+import { abilities, attackDamage, beginNextRun, buyUpgrade, currentEncounter, maxRage, migrateHollowStairProgress, resolveAttack, restartFromScratch, startDungeon, strike, ultimateDamage } from '../src/dungeon/progression.ts';
 
 test('ordinary attacks clear all four floors in order and earn each reward once', () => {
   let progress = startDungeon(hollowStair);
@@ -87,6 +87,15 @@ test('a cleared run can reopen the first encounter without losing progression', 
   const replay = beginNextRun(hollowStair, cleared);
   assert.deepEqual(replay, { ...cleared, floorId: start.floorId, encounterId: start.encounterId, hp: start.hp, runNumber: 2 });
   assert.equal(strike(hollowStair, replay, start.hp).progress.gold, 44);
+});
+
+test('restart from scratch resets character and encounter state from any floor', () => {
+  const initial = startDungeon(hollowStair);
+  const previous = {
+    ...initial, floorId: 'deep', encounterId: 'regent', hp: 400, xp: 475, gold: 90,
+    weaponUpgrades: 6, weaponBonus: 110, ultimateUpgrades: 2, rage: 30, cooldowns: { crush: 9000 },
+  };
+  assert.deepEqual(restartFromScratch(hollowStair, previous), { ...initial, runNumber: 2 });
 });
 
 test('an old checkpoint receives earned gold and keeps its relative enemy damage', () => {
