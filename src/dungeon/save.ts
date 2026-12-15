@@ -1,145 +1,302 @@
+import { allocate, claim, dispatch, refresh, type Trait } from './expeditions';
+import type { FamiliarId } from './familiars';
+import { canLearn, type Talent } from './talents';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { readAvailableCharge, spendCharge, withLedgerTransaction } from '../steps/ledger';
-import type { Dungeon } from './definition';
-import { beginNextRun, buyUpgrade, migrateHollowStairProgress, resolveAttack, restartFromScratch, startDungeon, strike, weaponUpgradeBonus, type Attack, type Progress, type Upgrade } from './progression';
+import { simulateOffline } from './offline';
+import { attributeIds, changeGear, craft, enchantingLevel, markGearSeen, salvageSelected, type SalvageSelection, type CraftTarget, type GearAction } from './equipment';
+import { colors, emptyDust, newBoard, puzzleMove, puzzleMoves, stepsPerAttempt, type Color } from './runes';
+import type { Wisp } from './wisps';
+import { settleRuneCharge, runeWallet, readAvailableCharge, resetRunSteps, spendCharge, withLedgerTransaction } from '../steps/ledger';
+import { abilities, upgradeCost, echoesFor, activeSet, allocatePoint, respecAttributes, ascend, catchWisp, combatRageCapacity, assignAbilitySlot, beginNextRun, buyUpgrade, configureAutoCast, levelProgress, migrateCampaign, nextAutoCast, prestigeReward, resolveAttack, serializeCampaign, startCampaign, strike, type Ability, type Attack, type Attribute, type AutoCastMode, type Progress, type Upgrade } from './progression';
 
-type SavedProgress = Omit<Progress, 'gold' | 'cooldowns' | 'weaponBonus'> & {
-  gold: number | null;
-  cooldowns: string;
-  weaponBonus: number | null;
-};
-
-export function loadDungeon(dungeon: Dungeon, provider: string) {
+export function loadDungeon(provider: string, now = Date.now()) {
   return withLedgerTransaction(async (db) => {
     await db.execAsync(`
-    CREATE TABLE IF NOT EXISTS dungeon_progress (
-      dungeon TEXT NOT NULL,
-      provider TEXT NOT NULL,
-      floorId TEXT NOT NULL,
-      encounterId TEXT NOT NULL,
-      hp INTEGER NOT NULL,
-      xp INTEGER NOT NULL,
-      gold INTEGER NOT NULL,
-      weaponUpgrades INTEGER NOT NULL,
-      weaponBonus INTEGER NOT NULL DEFAULT 0,
-      ultimateUpgrades INTEGER NOT NULL DEFAULT 0,
-      runNumber INTEGER NOT NULL DEFAULT 1,
-      rage INTEGER NOT NULL DEFAULT 0,
-      cooldowns TEXT NOT NULL DEFAULT '{}',
-      PRIMARY KEY (dungeon, provider)
-    )
+      CREATE TABLE IF NOT EXISTS campaign_progress (
+        provider TEXT PRIMARY KEY NOT NULL,
+        state TEXT NOT NULL
+      )
     `);
-    const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(dungeon_progress)');
-    if (!columns.some(({ name }) => name === 'gold')) {
-      await db.execAsync(`
-        ALTER TABLE dungeon_progress ADD COLUMN gold INTEGER;
-        ALTER TABLE dungeon_progress ADD COLUMN weaponUpgrades INTEGER NOT NULL DEFAULT 0;
-      `);
-    }
-    if (!columns.some(({ name }) => name === 'ultimateUpgrades')) {
-      await db.execAsync('ALTER TABLE dungeon_progress ADD COLUMN ultimateUpgrades INTEGER NOT NULL DEFAULT 0');
-    }
-    if (!columns.some(({ name }) => name === 'runNumber')) {
-      await db.execAsync('ALTER TABLE dungeon_progress ADD COLUMN runNumber INTEGER NOT NULL DEFAULT 1');
-    }
-    if (!columns.some(({ name }) => name === 'rage')) {
-      await db.execAsync('ALTER TABLE dungeon_progress ADD COLUMN rage INTEGER NOT NULL DEFAULT 0');
-    }
-    if (!columns.some(({ name }) => name === 'cooldowns')) {
-      await db.execAsync("ALTER TABLE dungeon_progress ADD COLUMN cooldowns TEXT NOT NULL DEFAULT '{}'");
-    }
-    if (!columns.some(({ name }) => name === 'weaponBonus')) {
-      await db.execAsync('ALTER TABLE dungeon_progress ADD COLUMN weaponBonus INTEGER');
-    }
-    const saved = await read(db, dungeon, provider);
-    let progress = saved ? decode(saved) : startDungeon(dungeon);
-    if (saved?.gold === null) {
-      if (dungeon.id === 'hollow-stair') progress = migrateHollowStairProgress(dungeon, progress);
-    }
-    if (saved && (saved.gold === null || saved.weaponBonus === null)) {
-      await save(db, dungeon, provider, progress);
-    }
-    return { progress, charge: await readAvailableCharge(db, provider) };
+    const current = await load(db, provider);
+    const from = current.offlineSince ?? current.combatSavedAt ?? now;
+    const { progress: simulated, summary } = simulateOffline(current, from, now);
+    const { offlineSince: _offlineSince, ...active } = advanceClearedDungeon(simulated);
+    const progress = refresh({ ...active, combatSavedAt: Math.max(now, from) }, now);
+    if (progress.gear.prestigeLevel >= enchantingLevel) await enableRunes(db, provider, now);
+    await save(db, provider, progress);
+    return { progress, runeChargeUnits: await settleRuneCharge(db, provider, now, progress.rhythmSince), charge: await readAvailableCharge(db, provider), summary, away: from < now ? { from, to: now } : undefined };
   });
 }
 
-function read(db: SQLiteDatabase, dungeon: Dungeon, provider: string) {
-  return db.getFirstAsync<SavedProgress>(
-    'SELECT floorId, encounterId, hp, xp, gold, weaponUpgrades, weaponBonus, ultimateUpgrades, runNumber, rage, cooldowns FROM dungeon_progress WHERE dungeon = ? AND provider = ?',
-    dungeon.id,
-    provider,
-  );
+function enableRunes(db: SQLiteDatabase, provider: string, now: number) {
+  return db.runAsync('INSERT OR IGNORE INTO step_tracking (provider, started_at) VALUES (?, ?)', runeWallet(provider), now);
 }
 
-function decode(saved: SavedProgress): Progress {
-  return {
-    ...saved,
-    gold: saved.gold ?? 0,
-    cooldowns: JSON.parse(saved.cooldowns),
-    weaponBonus: saved.weaponBonus ?? weaponUpgradeBonus(saved.xp) * saved.weaponUpgrades,
-  };
+async function load(db: SQLiteDatabase, provider: string): Promise<Progress> {
+  const saved = await db.getFirstAsync<{ state: string }>('SELECT state FROM campaign_progress WHERE provider = ?', provider);
+  return saved ? migrateCampaign(JSON.parse(saved.state)) : startCampaign();
 }
 
-async function load(db: SQLiteDatabase, dungeon: Dungeon, provider: string): Promise<Progress> {
-  const saved = await read(db, dungeon, provider);
-  return saved ? decode(saved) : startDungeon(dungeon);
-}
-
-function save(db: SQLiteDatabase, dungeon: Dungeon, provider: string, progress: Progress) {
-  const { floorId, encounterId, hp, xp, gold, weaponUpgrades, weaponBonus, ultimateUpgrades, runNumber, rage } = progress;
+function save(db: SQLiteDatabase, provider: string, progress: Progress) {
   return db.runAsync(`
-    INSERT INTO dungeon_progress (dungeon, provider, floorId, encounterId, hp, xp, gold, weaponUpgrades, weaponBonus, ultimateUpgrades, runNumber, rage, cooldowns)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (dungeon, provider) DO UPDATE SET
-      floorId = excluded.floorId, encounterId = excluded.encounterId, hp = excluded.hp,
-      xp = excluded.xp, gold = excluded.gold, weaponUpgrades = excluded.weaponUpgrades, weaponBonus = excluded.weaponBonus,
-      ultimateUpgrades = excluded.ultimateUpgrades, runNumber = excluded.runNumber, rage = excluded.rage,
-      cooldowns = excluded.cooldowns
-  `, dungeon.id, provider, floorId, encounterId, hp, xp, gold, weaponUpgrades, weaponBonus, ultimateUpgrades, runNumber, rage, JSON.stringify(progress.cooldowns));
+    INSERT INTO campaign_progress (provider, state) VALUES (?, ?)
+    ON CONFLICT (provider) DO UPDATE SET state = excluded.state
+  `, provider, serializeCampaign(progress));
 }
 
-export function purchaseUpgrade(dungeon: Dungeon, provider: string, upgrade: Upgrade, expectedCount: number) {
+function update(provider: string, change: (progress: Progress) => Progress) {
   return withLedgerTransaction(async (db) => {
-    const current = await load(db, dungeon, provider);
-    if (current[upgrade] !== expectedCount) return current;
-    const upgraded = buyUpgrade(current, upgrade);
-    if (upgraded !== current) await save(db, dungeon, provider, upgraded);
-    return upgraded;
+    const current = await load(db, provider);
+    const next = change(current);
+    if (next !== current) await save(db, provider, next);
+    return next;
   });
 }
 
-export function replayDungeon(dungeon: Dungeon, provider: string) {
-  return withLedgerTransaction(async (db) => {
-    const current = await load(db, dungeon, provider);
-    const nextRun = beginNextRun(dungeon, current);
-    if (nextRun !== current) await save(db, dungeon, provider, nextRun);
-    return nextRun;
+export function pauseDungeon(provider: string, now = Date.now()) {
+  return update(provider, current => current.offlineSince === undefined
+    ? { ...current, offlineSince: Math.max(now, current.combatSavedAt ?? now) } : current);
+}
+
+export function setFamiliarQuantity(provider: string, quantity: NonNullable<Progress['familiarQuantity']>) {
+  return update(provider, current => ({ ...current, familiarQuantity: quantity }));
+}
+
+export function purchaseUpgrade(provider: string, expected: Progress, kind: Upgrade) {
+  return update(provider, (current) => {
+    const actual = kind === 'weapon' ? undefined : current.familiars[kind.familiar];
+    const previous = kind === 'weapon' ? undefined : expected.familiars[kind.familiar];
+    const sameOffer = kind === 'weapon'
+      ? current.weaponUpgrades === expected.weaponUpgrades
+      : 'enhancement' in kind
+        ? !actual?.enhancements.includes(kind.enhancement)
+        : actual?.level === previous?.level;
+    return current.runNumber === expected.runNumber && sameOffer ? buyUpgrade(current, kind) : current;
   });
 }
 
-export function resetDungeon(dungeon: Dungeon, provider: string) {
-  return withLedgerTransaction(async (db) => {
-    const current = await load(db, dungeon, provider);
-    const reset = restartFromScratch(dungeon, current);
-    await save(db, dungeon, provider, reset);
-    return reset;
+export function resetAttributes(provider: string, expected: Progress) {
+  return update(provider, current => current.runNumber === expected.runNumber &&
+    current.offlineSince === undefined && current.aether === expected.aether &&
+    Object.keys(current.attributes).every(key => current.attributes[key as Attribute] === expected.attributes[key as Attribute])
+    ? respecAttributes(current) : current);
+}
+
+export function spendAttribute(provider: string, attribute: Attribute, expected: Progress) {
+  return update(provider, (current) => current.runNumber === expected.runNumber &&
+    attributeIds.every(id => current.attributes[id] === expected.attributes[id]) ? allocatePoint(current, attribute) : current);
+}
+
+export function dismissAbility(provider: string, ability: Ability, expected: Progress) {
+  return update(provider, (current) => current.runNumber === expected.runNumber &&
+    !current.seenAbilities.includes(ability) && levelProgress(current.xp).level >= abilities[ability].level
+    ? { ...current, seenAbilities: [...current.seenAbilities, ability] } : current);
+}
+
+export function setAutoCast(provider: string, expected: Progress, slot: number, mode: AutoCastMode | null) {
+  return update(provider, current => current.runNumber === expected.runNumber
+    ? configureAutoCast(current, slot, mode) : current);
+}
+
+export function setAbilitySlot(provider: string, expected: Progress, slot: number, ability: Ability | null) {
+  return update(provider, current => current.runNumber === expected.runNumber
+    ? assignAbilitySlot(current, slot, ability) : current);
+}
+
+function advanceClearedDungeon(progress: Progress) {
+  return !progress.hp && !progress.offlineFloorCleared ? beginNextRun(progress) : progress;
+}
+
+export function replayDungeon(provider: string) {
+  return update(provider, beginNextRun);
+}
+
+export function resetDungeon(provider: string) {
+  return withLedgerTransaction(async db => {
+    const current = await load(db, provider);
+    const progress = { ...startCampaign(current.runNumber + 1), hasTappedToAttack: current.hasTappedToAttack };
+    const wallet = runeWallet(provider);
+    await resetRunSteps(db, wallet, Date.now());
+    await db.runAsync('DELETE FROM step_tracking WHERE provider = ?', wallet);
+    await save(db, provider, progress);
+    return progress;
   });
 }
 
-export function attack(dungeon: Dungeon, provider: string, expected: Progress, action: Attack) {
+export function prestigeDungeon(provider: string, expected: Progress, expectedSteps: number) {
   return withLedgerTransaction(async (db) => {
-    const current = await load(db, dungeon, provider);
+    const current = await load(db, provider);
     const charge = await readAvailableCharge(db, provider);
-    if (current.hp === 0 || current.runNumber !== expected.runNumber || current.floorId !== expected.floorId ||
-        current.encounterId !== expected.encounterId) {
-      return { progress: current, charge, defeated: null, damage: 0, critical: false };
+    if (current.runNumber !== expected.runNumber || prestigeReward(current) !== prestigeReward(expected) || charge !== expectedSteps) {
+      return { progress: current, charge, ascended: false };
     }
-    const move = resolveAttack(current, action, charge);
-    if (!move || (move.spend > 0 && !(await spendCharge(db, provider, move.spend)))) {
-      return { progress: current, charge, defeated: null, damage: 0, critical: false };
+    const reborn = ascend(current);
+    if (reborn === current) return { progress:current, charge, ascended: false };
+
+    const now = Date.now();
+    const progress = refresh(reborn,now);
+    if (progress.gear.prestigeLevel >= enchantingLevel) await enableRunes(db, provider, now);
+    await resetRunSteps(db, provider, now);
+    await save(db, provider, progress);
+    return { progress, charge: 0, ascended: true };
+  });
+}
+
+export type CombatAction = Attack | 'autoCast';
+
+export function attack(provider: string, expected: Progress, action: CombatAction, isActive = () => true) {
+  return withLedgerTransaction(async (db) => {
+    const current = await load(db, provider);
+    const charge = await readAvailableCharge(db, provider);
+    const unchanged = { progress: current, charge, defeated: null, loot: null, damage: 0n, damageDealt: 0n, critical: false };
+    if (current.runNumber !== expected.runNumber || current.offlineSince !== undefined || !isActive()) return unchanged;
+    if ((action === 'bleed' || typeof action === 'object') && (current.floorId !== expected.floorId || current.encounterId !== expected.encounterId)) return unchanged;
+
+    const now = Date.now();
+    const selected = action === 'autoCast' ? nextAutoCast(current, now) : action;
+    if (selected === undefined) return unchanged;
+    const move = resolveAttack(current, selected, charge, now, Math.random, action === 'autoCast');
+    if (!move || (move.spend > 0 && !(await spendCharge(db, provider, move.spend)))) return unchanged;
+
+    const first = strike(move.progress, move.damage, false, now);
+    const extra = action === 'ultimate' && current.talents?.overflow && first.progress.hp && move.damage > first.damageDealt
+      ? strike(first.progress,move.damage-first.damageDealt,false,now) : undefined;
+    const result = extra ? {
+      progress:extra.progress, damageDealt:first.damageDealt+extra.damageDealt,
+      defeated:extra.defeated && first.defeated ? {...extra.defeated,xp:first.defeated.xp+extra.defeated.xp} : first.defeated,
+      loot: {id:first.loot?.id ?? extra.loot?.id, scraps:(first.loot?.scraps??0)+(extra.loot?.scraps??0)},
+    } : first;
+    const progress = { ...advanceClearedDungeon(result.progress), combatSavedAt: Math.max(now, current.combatSavedAt ?? now) };
+    await save(db, provider, progress);
+    return { ...result, progress, charge: charge - move.spend, damage: move.damage, critical: move.critical };
+  });
+}
+
+export function equipmentAction(provider: string, action: GearAction, id: string) {
+  return update(provider, current => {
+    const gear = changeGear(current.gear, action, id);
+    if (gear === current.gear) return current;
+    const next = { ...current, gear };
+    if (activeSet(current) !== activeSet(next)) {
+      next.commanderTaps = 0;
+      next.critStreak = 0;
+      if (activeSet(next) === 'beastmaster') next.manualAt = Date.now();
     }
-    const result = strike(dungeon, { ...current, rage: move.rage, cooldowns: move.cooldowns ?? current.cooldowns }, move.damage);
-    await save(db, dungeon, provider, result.progress);
-    return { ...result, charge: charge - move.spend, damage: move.damage, critical: move.critical ?? false };
+    next.rage = Math.min(next.rage, combatRageCapacity(next));
+    return next;
+  });
+}
+
+export function salvageEquipment(provider: string, selection: SalvageSelection) {
+  return update(provider, current => {
+    const gear = salvageSelected(current.gear, selection);
+    return gear === current.gear ? current : { ...current, gear };
+  });
+}
+
+export function craftEquipment(provider: string, target: CraftTarget) {
+  return withLedgerTransaction(async db => {
+    const current = await load(db, provider);
+    const result = craft(current.gear, target);
+    const progress = { ...current, gear: result.gear };
+    if (result.id) await save(db, provider, progress);
+    return { progress, id: result.id };
+  });
+}
+
+export function acknowledgeTutorial(provider: string, id: string) {
+  return update(provider, p => p.tutorials.includes(id) ? p : { ...p, tutorials: [...p.tutorials, id] });
+}
+
+export function startPuzzle(provider: string, expectedSequence: number) {
+  return withLedgerTransaction(async db => {
+    const p = await load(db, provider);
+    const gear = p.gear;
+    if (gear.prestigeLevel < enchantingLevel || gear.puzzle || gear.sequence !== expectedSequence) return p;
+    await settleRuneCharge(db, provider, Date.now(), p.rhythmSince);
+    if (!await spendCharge(db, runeWallet(provider), stepsPerAttempt)) return p;
+    const id = gear.sequence + 1;
+    const next = { ...p, gear: { ...gear, sequence: id, puzzle: { id, moves: puzzleMoves, board: newBoard(), earned: emptyDust() } } };
+    await save(db, provider, next);
+    return next;
+  });
+}
+export function moveRune(provider: string, id: number, moves: number, a: number, b: number) {
+  return update(provider, p => {
+    const session = p.gear.puzzle;
+    if (!session || session.id !== id || session.moves !== moves) return p;
+    const puzzle = puzzleMove(session, a, b);
+    if (puzzle === session) return p;
+    const runes = { ...p.gear.runes };
+    if (!puzzle.moves) for (const color of colors) runes[color] += puzzle.earned[color];
+    const gear = { ...p.gear, runes, puzzle };
+    if (!puzzle.moves) { const { puzzle: _completed, ...finished } = gear; return { ...p, gear: finished }; }
+    return { ...p, gear };
+  });
+}
+export function transmute(provider: string, from: Color, to: Color) {
+  return update(provider, p => {
+    const runes = { ...p.gear.runes };
+    if (p.gear.prestigeLevel < enchantingLevel || from === to || !colors.includes(from) || !colors.includes(to) || runes[from] < 4) return p;
+    runes[from] -= 4;
+    runes[to]++;
+    return { ...p, gear: { ...p.gear, runes } };
+  });
+}
+export function acknowledgeEquipment(provider: string, ids: string[]) {
+  return update(provider, current => {
+    const gear = markGearSeen(current.gear, ids);
+    return gear === current.gear ? current : { ...current, gear };
+  });
+}
+
+export function collectWisp(provider: string, run: number, wisp: Wisp, expires: number, isActive: () => boolean) {
+  return withLedgerTransaction(async db => {
+    const current = await load(db, provider);
+    const now = Date.now();
+    if (current.runNumber !== run || !current.hp || current.offlineSince !== undefined ||
+        now >= expires || expires <= (current.lastWispExpiry ?? 0) || !isActive()) return { progress: current, earned: 0n, scraps: 0, xp: 0, aether: 0 };
+    const progress = { ...catchWisp(current, wisp, now), lastWispExpiry: expires };
+    await save(db, provider, progress);
+    return {
+      progress, earned: progress.essence - current.essence, scraps: progress.gear.scraps - current.gear.scraps,
+      xp: progress.xp - current.xp, aether: progress.aether - current.aether,
+    };
+  });
+}
+
+
+export function learnTalent(provider:string, id:Talent, expected:number) {
+  return update(provider,p=>{
+    if ((p.talents?.[id]??0)!==expected || !canLearn(p,id)) return p;
+    return {...p,talents:{...p.talents,[id]:expected+1},
+      ...(id==='rhythm' && {rhythmSince:[...(p.rhythmSince??[]),Date.now()]})};
+  });
+}
+
+export type ExpeditionAction = {type:'refresh'} | {type:'dispatch'; id:number; team:FamiliarId[]} |
+  {type:'claim'; id:number} | {type:'allocate'; familiar:FamiliarId; key:Trait};
+export function expeditionAction(provider:string,action:ExpeditionAction) {
+  return withLedgerTransaction(async db=>{
+    const current=await load(db,provider);
+    const now=Date.now();
+    const p=refresh(current,now);
+    let next=p;
+    if(action.type==='dispatch') next=dispatch(p,action.id,action.team,now);
+    if(action.type==='allocate') next=allocate(p,action.familiar,action.key);
+    if(action.type==='claim') {
+      const job=p.expeditions?.jobs.find(j=>j.id===action.id);
+      next=claim(p,action.id,now,upgradeCost(p));
+      if(next!==p && job?.success) {
+        if(job.reward.kind==='shards') {
+          await db.runAsync(`INSERT INTO credited_steps(provider,window_start,high_water) VALUES (?,-2,?)
+            ON CONFLICT(provider,window_start) DO UPDATE SET high_water=high_water+excluded.high_water`,
+            runeWallet(provider),job.reward.amount*stepsPerAttempt);
+        }
+        if(next.runEssence!==p.runEssence) next={...next,pendingPrestige:echoesFor(next.runEssence)};
+      }
+    }
+    if(next!==current) await save(db,provider,next);
+    return {progress:next,units:await settleRuneCharge(db,provider,now,next.rhythmSince)};
   });
 }

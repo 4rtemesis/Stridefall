@@ -1,0 +1,653 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { readDps } from '../src/dungeon/damageWindow.ts';
+
+const database = new DatabaseSync(':memory:');
+const adapter = {
+  async execAsync(sql) { database.exec(sql); },
+  async runAsync(sql, ...params) { return database.prepare(sql).run(...params); },
+  async getFirstAsync(sql, ...params) { return database.prepare(sql).get(...params); },
+  async withExclusiveTransactionAsync(work) {
+    database.exec('BEGIN');
+    try {
+      await work(adapter);
+      database.exec('COMMIT');
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
+  },
+};
+
+globalThis.stridefallTestDatabase = adapter;
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'expo-sqlite') {
+      return nextResolve('data:text/javascript,export const openDatabaseAsync = async () => globalThis.stridefallTestDatabase;', context);
+    }
+    if (specifier.startsWith('.') && !/\.[a-z]+$/i.test(specifier)) return nextResolve(specifier + '.ts', context);
+    return nextResolve(specifier, context);
+  },
+});
+
+const { acknowledgeEquipment, attack, craftEquipment, loadDungeon, pauseDungeon, prestigeDungeon, purchaseUpgrade, replayDungeon, resetDungeon, setAutoCast, setFamiliarQuantity } = await import('../src/dungeon/save.ts');
+const { echoesFor, levelProgress, migrateCampaign, serializeCampaign, startCampaign } = await import('../src/dungeon/progression.ts');
+const { creditSteps, getLifetimeSteps, getTrackingWindow } = await import('../src/steps/ledger.ts');
+const { createMockStepProvider } = await import('../src/steps/mock.ts');
+const { syncSteps } = await import('../src/steps/sync.ts');
+
+function legacyXp(xp) {
+  return migrateCampaign({ ...startCampaign(), balanceVersion: 10, xp }).xp;
+}
+
+function withoutClock({ combatSavedAt, offlineSince, ...progress }) {
+  return progress;
+}
+
+function seedProgress(provider, progress) {
+  database.prepare('INSERT OR REPLACE INTO campaign_progress (provider, state) VALUES (?, ?)').run(provider, serializeCampaign(progress));
+}
+
+test('concurrent ultimates spend one charge each and retain partial steps', async () => {
+  const provider = 'ultimate';
+  await loadDungeon(provider);
+  const { startedAt } = await getTrackingWindow(provider, 100);
+  await creditSteps(provider, startedAt, 200, [{ start: startedAt, steps: 2500 }]);
+  const boss = { ...startCampaign(), floorId: '10', encounterId: '10', hp: 10_000, weaponUpgrades: 2 };
+  seedProgress(provider, boss);
+
+  const results = await Promise.all(Array.from({ length: 3 }, () => attack(provider, boss, 'ultimate')));
+  assert.deepEqual(results.map(result => result.charge), [1500, 500, 500]);
+  assert.deepEqual(results.map(result => result.damage), [4000n, 4000n, 0n]);
+  assert.equal((await loadDungeon(provider)).progress.hp, 2000n);
+  const samples = results.slice(0, 2).map((result, index) => ({ time: 1000 + index, damage: result.damageDealt }));
+  assert.equal(readDps(samples, 10_999).dps, 800);
+  assert.equal(readDps(samples, 11_000).dps, 400);
+  assert.equal(readDps(samples, 11_001).dps, 0);
+});
+
+test('taps, character auto-attacks, and a familiar batch resolve independently', async (t) => {
+  t.mock.method(Math, 'random', () => 1);
+  const provider = 'combat';
+  await loadDungeon(provider);
+  const boss = {
+    ...startCampaign(), floorId: '10', encounterId: '10', hp: 10_000, weaponUpgrades: 2,
+    familiars: { rat: { level: 1, enhancements: [] }, wisp: { level: 1, enhancements: [] } },
+    attributes: { damage: 0, critical: 0, haste: 10, autoRage: 3 },
+  };
+  seedProgress(provider, boss);
+
+  const results = await Promise.all([
+    attack(provider, boss, 'normal'),
+    attack(provider, boss, 'auto'),
+    attack(provider, boss, { familiarHits: { rat: 1, wisp: 1 } }),
+  ]);
+  assert.deepEqual(results.map(result => result.damage), [4n, 4n, 38n]);
+  assert.deepEqual(results.map(result => result.progress.rage), [0.5, 3, 3]);
+  assert.equal((await loadDungeon(provider)).progress.hp, 9954n);
+});
+
+test('Auto-Cast and manual Crush share rage and pause while inactive', async (t) => {
+  t.mock.method(Math, 'random', () => 1);
+  const provider = 'auto-cast';
+  await loadDungeon(provider);
+  const boss = { ...startCampaign(), floorId: '10', encounterId: '10', hp: 10_000, xp: legacyXp(1000), rage: 70, dungeonsCleared: 2,
+    abilitySlots: ['crush', 'focus', 'rupture', null, null],
+  };
+  seedProgress(provider, boss);
+  await Promise.all([
+    setAutoCast(provider, boss, 0, 'available'),
+    setAutoCast(provider, boss, 1, 'available'),
+    setAutoCast(provider, boss, 2, 'fullRage'),
+  ]);
+  const configured = (await loadDungeon(provider)).progress;
+  assert.deepEqual(configured.autoCastBySlot, { 0: 'available' });
+
+  const inactive = await attack(provider, configured, 'autoCast', () => false);
+  assert.deepEqual(inactive.progress, configured);
+  const results = await Promise.all([
+    attack(provider, configured, 'autoCast'),
+    attack(provider, configured, 'crush'),
+    attack(provider, configured, 'autoCast'),
+  ]);
+  assert.deepEqual(results.map(result => result.progress.rage), [50, 30, 10]);
+  assert.deepEqual(results.map(result => result.damageDealt), [10n, 10n, 10n]);
+  assert.deepEqual((await loadDungeon(provider)).progress.autoCastBySlot, { 0: 'available' });
+});
+
+test('Sunder increases actual damage from taps, autos, familiars, spells, bleeds, and walking charges', async (t) => {
+  t.mock.method(Math, 'random', () => 1);
+  const now = 10_000;
+  t.mock.method(Date, 'now', () => now);
+  const provider = 'sunder';
+  await loadDungeon(provider);
+  const { startedAt } = await getTrackingWindow(provider, 100);
+  await creditSteps(provider, startedAt, 200, [{ start: startedAt, steps: 1000 }]);
+  const boss = {
+    ...startCampaign(), floorId: '10', encounterId: '10', hp: 20_000, xp: legacyXp(1000), rage: 40,
+    weaponUpgrades: 2, familiars: { rat: { level: 1, enhancements: [] } }, abilitySlots: ['crush', null, null, null, null],
+    sunder: { stacks: 2, until: now + 5000 }, bleeds: [{ damage: 5, remaining: 1, nextTick: now }],
+  };
+  seedProgress(provider, boss);
+  const results = await Promise.all(['normal', 'auto', { familiarHits: { rat: 1 } }, 'crush', 'bleed', 'ultimate']
+    .map(action => attack(provider, boss, action)));
+  assert.deepEqual(results.map(result => result.damageDealt), [6n, 6n, 3n, 56n, 7n, 5600n]);
+  assert.equal(results.at(-1).progress.essence, 5678n);
+  assert.equal((await loadDungeon(provider)).progress.hp, 14_322n);
+});
+
+test('prestige atomically resets progression and the step wallet, including an in-flight old sync', async () => {
+  const provider = 'prestige';
+  await loadDungeon(provider);
+  const { startedAt } = await getTrackingWindow(provider, 100);
+  await creditSteps(provider, startedAt, 200, [{ start: startedAt, steps: 1500 }]);
+  const cleared = {
+    ...startCampaign(1, 20), floorId: '10', encounterId: '10', hp: 0,
+    dungeonsCleared: 1, prestigeUnlocked: true, runEssence: 100000000n, essence: 50, xp: legacyXp(1000), familiars: { rat: { level: 25, enhancements: [10, 25] } }, abilitySlots: ['focus', null, null, null, null], autoCast: { focus: 'fullRage' },
+  };
+  seedProgress(provider, cleared);
+
+  assert.equal((await prestigeDungeon(provider, cleared, 1000)).ascended, false);
+  const resumed = await loadDungeon(provider);
+  assert.equal(resumed.charge, 1500);
+  assert.equal(resumed.progress.dungeonIndex, 1);
+  assert.equal(resumed.progress.dungeonsCleared, 1);
+  const result = await prestigeDungeon(provider, resumed.progress, 1500);
+  assert.equal(result.ascended, true);
+  assert.equal(result.charge, 0);
+  assert.deepEqual(result.progress, { ...startCampaign(3, 20 + echoesFor(100000000n)), abilitySlots: resumed.progress.abilitySlots, autoCastBySlot: {}, prestigeUnlocked: true, gear: { ...resumed.progress.gear, prestigeLevel: result.progress.gear.prestigeLevel }, lifetime: { kills: 0, damage: 0n, taps: 0, prestiges: 1 } });
+  assert.equal((await prestigeDungeon(provider, resumed.progress, 1500)).ascended, false);
+
+  const stale = await creditSteps(provider, startedAt, 250, [{ start: startedAt, steps: 7000 }]);
+  assert.equal(stale.charge, 0);
+  const fresh = await getTrackingWindow(provider, 100);
+  assert.ok(fresh.startedAt > startedAt);
+  await creditSteps(provider, fresh.startedAt, fresh.startedAt + 100, [{ start: fresh.startedAt, steps: 1200 }]);
+  const saved = await loadDungeon(provider);
+  assert.deepEqual(withoutClock(saved.progress), result.progress);
+  assert.equal(saved.charge, 1200);
+  assert.equal(await getLifetimeSteps(provider), 2700);
+});
+
+test('restarting from scratch clears the Ascension bonus and preserves the step balance', async () => {
+  const provider = 'restart';
+  await loadDungeon(provider);
+  const { startedAt } = await getTrackingWindow(provider, 100);
+  await creditSteps(provider, startedAt, 200, [{ start: startedAt, steps: 1500 }]);
+  seedProgress(provider, { ...startCampaign(2, 40), xp: 200, essence: 123 });
+
+  assert.deepEqual(await resetDungeon(provider), startCampaign(3));
+  const saved = await loadDungeon(provider);
+  assert.deepEqual(withoutClock(saved.progress), startCampaign(3));
+  assert.equal(saved.charge, 1500);
+});
+
+test('step sync backfills a gap longer than a week and never credits the same steps twice', async (t) => {
+  const day = 86_400_000;
+  const first = Date.UTC(2026, 10, 10, 12);
+  let now = first;
+  t.mock.method(Date, 'now', () => now);
+  const { provider, addSteps } = createMockStepProvider();
+  await syncSteps(provider, false);
+  addSteps(500, first + day);
+  addSteps(1000, first + 10 * day);
+  addSteps(1000, first + 19 * day);
+  now += 20 * day;
+  assert.equal((await syncSteps(provider, false)).charge, 2500);
+  assert.equal((await syncSteps(provider, false)).newlyCredited, 0);
+  addSteps(100, now - 1000);
+  assert.equal((await syncSteps(provider, false)).charge, 2600);
+});
+
+test('crafted items stay new across reload until their equipment visit is acknowledged', async () => {
+  const provider = 'inventory-visit';
+  await loadDungeon(provider);
+  const state = startCampaign();
+  seedProgress(provider, { ...state, gear: { ...state.gear, scraps: 1000 } });
+  const first = await craftEquipment(provider,{slot:'helmet',rarity:'common'});
+  const second = await craftEquipment(provider,{slot:'helmet',rarity:'common'});
+  assert.equal(first.progress.gear.owned[first.id].isNew, true);
+  await acknowledgeEquipment(provider, [first.id]);
+  const { progress } = await loadDungeon(provider);
+  assert.equal(progress.gear.owned[first.id].isNew, undefined);
+  assert.equal(progress.gear.owned[second.id].isNew, true);
+});
+
+test('concurrent purchases persist familiar levels, enhancements, and exact essence', async () => {
+  const provider = 'familiar-shop';
+  await loadDungeon(provider);
+  const state = { ...startCampaign(), essence: 10n ** 72n };
+  seedProgress(provider, state);
+  const offer = { familiar: 'rat', quantity: 100 };
+  await Promise.all([purchaseUpgrade(provider, state, offer), purchaseUpgrade(provider, state, offer)]);
+  const unlocked = (await loadDungeon(provider)).progress;
+  assert.equal(unlocked.familiars.rat.level, 100);
+  assert.ok(unlocked.essence < state.essence);
+  assert.equal(typeof unlocked.essence, 'bigint');
+  const purchase = { familiar: 'rat', enhancement: 20 };
+  const [enhanced] = await Promise.all([purchaseUpgrade(provider, unlocked, purchase), purchaseUpgrade(provider, unlocked, purchase)]);
+  assert.deepEqual(enhanced.familiars.rat.enhancements, [20]);
+  assert.deepEqual(withoutClock((await loadDungeon(provider)).progress), withoutClock(enhanced));
+});
+
+test('familiar overkill and stale attack batches cannot damage a fresh encounter', async () => {
+  const provider = 'familiar-overkill';
+  await loadDungeon(provider);
+  const state = { ...startCampaign(), familiars: { dragon: { level: 1000, enhancements: [10] } } };
+  seedProgress(provider, state);
+  const action = { familiarHits: { dragon: 10 } };
+  const [first, stale] = await Promise.all([attack(provider, state, action), attack(provider, state, action)]);
+  assert.equal(first.damageDealt, 10n);
+  assert.equal(first.progress.encounterId, '2');
+  assert.equal(first.progress.essence, 10n);
+  assert.equal(first.progress.hp, 11n);
+  assert.equal(stale.damageDealt, 0n);
+  assert.equal(stale.progress.hp, 11n);
+});
+
+test('boss kills advance atomically beyond the authored dungeons', async () => {
+  const provider = 'boss-advance';
+  await loadDungeon(provider);
+  const boss = { ...startCampaign(), floorId: '10', encounterId: '10', hp: 1, rage: 30 };
+  seedProgress(provider, boss);
+  const [victory, stale] = await Promise.all([attack(provider, boss, 'normal'), attack(provider, boss, 'normal')]);
+  assert.equal(victory.defeated.kind, 'boss');
+  assert.equal(victory.progress.dungeonIndex, 1);
+  assert.equal(victory.progress.floorId, '1');
+  assert.equal(victory.progress.encounterId, '1');
+  assert.equal(victory.progress.hp, 2000n);
+  assert.equal(victory.progress.essence, 1n);
+  assert.equal(victory.progress.rage, 0);
+  assert.equal(victory.progress.dungeonsCleared, 1);
+  assert.equal(stale.damageDealt, 0n);
+  assert.deepEqual(withoutClock((await loadDungeon(provider)).progress), withoutClock(victory.progress));
+
+  const lastBoss = { ...boss, dungeonIndex: 9, dungeonsCleared: 9 };
+  seedProgress(provider, lastBoss);
+  const lastVictory = await attack(provider, lastBoss, 'normal');
+  assert.equal(lastVictory.progress.dungeonIndex, 10);
+  assert.equal(lastVictory.progress.dungeonsCleared, 10);
+  assert.ok(lastVictory.progress.hp > 0n);
+  assert.deepEqual(withoutClock((await loadDungeon(provider)).progress), withoutClock(lastVictory.progress));
+});
+
+test('the attack hint is dismissed by a manual attack and stays dismissed after loading', async (t) => {
+  t.mock.method(Math, 'random', () => 1);
+  const provider = 'tap-hint';
+  const { progress } = await loadDungeon(provider);
+  const auto = await attack(provider, progress, 'auto');
+  assert.equal(auto.progress.hasTappedToAttack, false);
+  const tap = await attack(provider, auto.progress, 'normal');
+  assert.equal(tap.progress.hasTappedToAttack, true);
+  assert.equal((await loadDungeon(provider)).progress.hasTappedToAttack, true);
+  assert.equal((await resetDungeon(provider)).hasTappedToAttack, true);
+});
+
+test('offline rewards settle once atomically and advance past the guardian', async (t) => {
+  t.mock.method(Math, 'random', () => 0.5);
+  const provider = 'offline-guardian';
+  await loadDungeon(provider, 1000);
+  const { startedAt } = await getTrackingWindow(provider, 100);
+  await creditSteps(provider, startedAt, 200, [{ start: startedAt, steps: 2500 }]);
+  const starting = { ...startCampaign(), encounterId: '10', hp: 15n, weaponUpgrades: 8 };
+  seedProgress(provider, starting);
+  await pauseDungeon(provider, 1000);
+  const [first, repeat] = await Promise.all([loadDungeon(provider, 100_000), loadDungeon(provider, 100_000)]);
+  assert.ok(first.summary.floors > 1);
+  assert.equal(first.summary.essence, first.progress.essence);
+  assert.equal(first.summary.xp, first.progress.xp);
+  assert.equal(first.summary.enemies, first.progress.lifetime.kills);
+  assert.ok(first.summary.equipment >= first.summary.floors);
+  assert.ok(Number(first.progress.floorId) > 1);
+  assert.equal(first.progress.hasTappedToAttack, false);
+  assert.equal(first.charge, 2500);
+  assert.equal(repeat.summary, null);
+  assert.equal(repeat.progress.essence, first.progress.essence);
+});
+
+test('an offline boss kill preserves the next dungeon until the player continues', async () => {
+  const provider = 'offline-boss';
+  await loadDungeon(provider, 1000);
+  seedProgress(provider, { ...startCampaign(), floorId: '10', encounterId: '10', hp: 1n, offlineSince: 1000 });
+  const result = await loadDungeon(provider, 100_000);
+  assert.equal(result.summary.elite, 'boss');
+  assert.equal(result.summary.xp, 200);
+  assert.equal(result.progress.dungeonIndex, 0);
+  assert.equal(result.progress.dungeonsCleared, 1);
+  assert.equal((await loadDungeon(provider, 200_000)).summary, null);
+  assert.equal((await replayDungeon(provider)).dungeonIndex, 1);
+});
+
+test('offline combat uses passive damage and never starts an autocast', async (t) => {
+  t.mock.method(Math, 'random', () => 0.5);
+  const provider = 'offline-abilities';
+  await loadDungeon(provider, 1000);
+  const xp = legacyXp(1000);
+  assert.ok(levelProgress(xp).level >= 13);
+  const starting = { ...startCampaign(), floorId: '10', encounterId: '10', hp: 100_000n, xp,
+    dungeonsCleared: 2, weaponUpgrades: 2, abilitySlots: ['rageSurge', 'crush', null, null, null],
+    autoCastBySlot: { 0: 'available', 1: 'available', 2: 'fullRage' }, familiars: { rat: { level: 2, enhancements: [10] } },
+  };
+  seedProgress(provider, starting);
+  await pauseDungeon(provider, 1000);
+  const result = await loadDungeon(provider, 4100);
+  assert.equal(result.summary.essence, 1n);
+  assert.equal(result.summary.xp, 0);
+  assert.equal(result.progress.rage, 1);
+  assert.equal(result.progress.hp, 99_999n);
+  assert.equal(result.progress.weaponUpgrades, 2);
+});
+
+test('offline walking summary counts only steps recorded during the absence', async (t) => {
+  const base = Date.UTC(2026, 11, 11, 12);
+  t.mock.method(Date, 'now', () => base + 3000);
+  const { provider, addSteps } = createMockStepProvider();
+  const isolated = { ...provider, id: 'offline-summary-steps' };
+  addSteps(120, base - 100);
+  addSteps(1451, base + 1000);
+  addSteps(200, base + 2500);
+  const result = await syncSteps(isolated, false, { from: base, to: base + 2000 });
+  assert.equal(result.awaySteps, 1451);
+  assert.equal(result.newlyCredited, 1771);
+  const repeat = await syncSteps(isolated, false);
+  assert.equal(repeat.newlyCredited, 0);
+});
+
+test('walking after the Legacy unlock funds one persistent puzzle and banks its dust only once', async (t) => {
+  t.mock.method(Date,'now',()=>2000);
+  const { startPuzzle, moveRune, transmute } = await import('../src/dungeon/save.ts');
+  const { runeWallet, existingRuneWindow } = await import('../src/steps/ledger.ts');
+  const { swapRunes, colors } = await import('../src/dungeon/runes.ts');
+  const provider = 'puzzle-wallet';
+  await loadDungeon(provider,100);
+  assert.equal(await existingRuneWindow(provider),undefined);
+  await getTrackingWindow(provider,100);
+  await creditSteps(provider,100,200,[{start:100,steps:8000}]);
+  seedProgress(provider,startCampaign(1,6000));
+  assert.equal((await loadDungeon(provider,1000)).runeChargeUnits,0);
+  await creditSteps(runeWallet(provider),1000,2000,[{start:1000,steps:6000}]);
+  await Promise.all([startPuzzle(provider,0),startPuzzle(provider,0)]);
+  const restored=await loadDungeon(provider,2000);
+  assert.equal(restored.runeChargeUnits,4000);
+  assert.equal(restored.charge,8000);
+  let p=restored.progress;
+  assert.equal(p.gear.puzzle.moves,15);
+  assert.deepEqual((await moveRune(provider,1,15,0,35)).gear.puzzle,p.gear.puzzle);
+  for(let moves=15;moves>0;moves--) {
+    const board=p.gear.puzzle.board;
+    let pair;
+    for(let i=0;i<36&&!pair;i++) for(const j of [i+1,i+6]) if(swapRunes(board,i,j)){pair=[i,j];break;}
+    assert.ok(pair);
+    const [left,right]=await Promise.all([moveRune(provider,1,moves,...pair),moveRune(provider,1,moves,...pair)]);
+    assert.deepEqual(left.gear,right.gear);
+    p=right;
+  }
+  assert.equal(p.gear.puzzle,undefined);
+  const total=Object.values(p.gear.runes).reduce((a,b)=>a+b);
+  assert.ok(total>=45);
+  const from=colors.find(c=>p.gear.runes[c]>=4);
+  const to=colors.find(c=>c!==from);
+  const changed=await transmute(provider,from,to);
+  assert.equal(changed.gear.runes[from],p.gear.runes[from]-4);
+  assert.equal(changed.gear.runes[to],p.gear.runes[to]+1);
+  seedProgress(provider,{...changed,prestigeUnlocked:true,runEssence:100000000n});
+  const before=(await loadDungeon(provider,2000)).progress;
+  const result=await prestigeDungeon(provider,before,8000);
+  assert.equal(result.ascended,true);
+  assert.deepEqual(result.progress.gear.runes,changed.gear.runes);
+  assert.equal((await loadDungeon(provider)).runeChargeUnits,4000);
+  assert.equal((await loadDungeon(provider)).charge,0);
+  await resetDungeon(provider);
+  assert.equal((await loadDungeon(provider)).runeChargeUnits,0);
+  assert.equal(await existingRuneWindow(provider),undefined);
+});
+
+test('v14 gold, armor, rings, enchantment access and HP migrate idempotently', async () => {
+  const { currentEncounter } = await import('../src/dungeon/progression.ts');
+  const { catalogItem, changeGear } = await import('../src/dungeon/equipment.ts');
+  const state=startCampaign();
+  const oldId='common/ring/damage';
+  const legs='common/legguards/damage';
+  const old={...state,balanceVersion:14,essence:undefined,gold:'617',runEssence:undefined,hp:'180',encounterId:'10',
+    gear:{...state.gear,dust:27,prestigeLevel:5,owned:{[oldId]:{rank:0},[legs]:{rank:0,locked:true}},equipped:{ring:oldId,legguards:legs}},prestigeBonus:150};
+  const p=migrateCampaign(old);
+  assert.equal(p.essence,617n);
+  assert.equal(p.hp,currentEncounter(p).enemy.hp/2n);
+  assert.equal(p.gear.prestigeLevel,3);
+  assert.equal(p.gear.equipped.legguards,legs);
+  assert.equal(p.gear.equipped.ring,undefined);
+  assert.ok(catalogItem(oldId).retired);
+  assert.equal(changeGear(p.gear,'salvage',oldId).scraps,p.gear.scraps+3);
+  assert.deepEqual(p.gear.runes,{crimson:6,azure:6,violet:5,verdant:5,golden:5});
+  assert.deepEqual(migrateCampaign(JSON.parse(serializeCampaign(p))),p);
+});
+
+test('offline time and walking add to the same rune attempt without crediting the ultimate wallet', async t => {
+  const { startPuzzle } = await import('../src/dungeon/save.ts');
+  const { runeWallet } = await import('../src/steps/ledger.ts');
+  const provider = 'passive-rune-wallet';
+  const hour = 3_600_000;
+  let now = 100;
+  t.mock.method(Date, 'now', () => now);
+  await loadDungeon(provider);
+  now += 8 * hour;
+  assert.equal((await loadDungeon(provider)).runeChargeUnits, 0);
+  seedProgress(provider, startCampaign(1, 6000));
+  assert.equal((await loadDungeon(provider)).runeChargeUnits, 0);
+  const unlocked = now;
+  await pauseDungeon(provider);
+  now += 6 * hour;
+  const saved = await loadDungeon(provider);
+  assert.equal(saved.runeChargeUnits, 3000);
+  assert.equal(saved.charge, 0);
+  assert.equal((await loadDungeon(provider)).runeChargeUnits, 3000);
+  await creditSteps(runeWallet(provider), unlocked, now, [{start: unlocked, steps: 1000}]);
+  assert.equal((await loadDungeon(provider)).runeChargeUnits, 4000);
+  const [first, retry] = await Promise.all([startPuzzle(provider, 0), startPuzzle(provider, 0)]);
+  assert.deepEqual(first.gear.puzzle, retry.gear.puzzle);
+  assert.equal((await loadDungeon(provider)).runeChargeUnits, 2000);
+  now -= hour;
+  assert.equal((await loadDungeon(provider)).runeChargeUnits, 2000);
+});
+
+test('an Essence wisp pays five minutes of passive damage once and credits run earnings', async t => {
+  const { collectWisp } = await import('../src/dungeon/save.ts');
+  const { catchWisp, essenceWispReward, echoesFor } = await import('../src/dungeon/progression.ts');
+  t.mock.method(Date, 'now', () => 1000);
+  const provider = 'essence-wisp';
+  await loadDungeon(provider);
+  const p = {...startCampaign(), dungeonIndex: 1, essence: 12n, runEssence: 3000n};
+  seedProgress(provider,p);
+  const fresh = startCampaign();
+  // 150 autos with 1% crit, rounded once at settlement.
+  assert.equal(catchWisp(fresh, 'essence', 1000).essence, 164n);
+  const pets = { ...fresh, familiars: { rat: { level: 2, enhancements: [10] } } };
+  assert.equal(essenceWispReward(pets, 1000), 1364n);
+  const boosted = { ...pets, focusUntil: 5000, keenEdgeUntil: 5000, sunder: { stacks: 3, until: 5000 },
+    wisps: { attributes: 5000, fury: 5000 } };
+  assert.equal(essenceWispReward(boosted, 1000), 1364n);
+  const collect = () => collectWisp(provider,p.runNumber,'essence',1200,()=>true);
+  const [first,repeat] = await Promise.all([collect(),collect()]);
+  assert.equal(first.earned, essenceWispReward(p, 1000));
+  assert.equal(repeat.earned,0n);
+  assert.equal(repeat.progress.essence,12n+first.earned);
+  assert.equal(repeat.progress.runEssence,3000n+first.earned);
+  assert.equal(repeat.progress.pendingPrestige,echoesFor(repeat.progress.runEssence));
+  assert.equal(repeat.progress.lifetime.damage,p.lifetime.damage);
+  assert.equal(repeat.progress.hp,p.hp);
+});
+
+test('familiar purchase quantity survives a fresh database load and rebirth', async () => {
+  const provider = 'familiar-quantity';
+  const { progress } = await loadDungeon(provider, 1000);
+  assert.equal(progress.familiarQuantity, 1);
+  await setFamiliarQuantity(provider, 'max');
+  const saved = (await loadDungeon(provider, 1000)).progress;
+  assert.equal(saved.familiarQuantity, 'max');
+  seedProgress(provider, { ...saved, prestigeUnlocked: true, runEssence: 1000000000n });
+  const ready = (await loadDungeon(provider, 1000)).progress;
+  assert.equal((await prestigeDungeon(provider, ready, 0)).progress.familiarQuantity, 'max');
+});
+
+test('a scrap wisp settles once even when two catches arrive together', async t => {
+  const { collectWisp } = await import('../src/dungeon/save.ts');
+  t.mock.method(Date, 'now', () => 1000);
+  const provider = 'scrap-wisp';
+  const { progress } = await loadDungeon(provider);
+  const catchOnce = () => collectWisp(provider, progress.runNumber, 'scrap', 2000, () => true);
+  const results = await Promise.all([catchOnce(), catchOnce()]);
+  const awards = results.filter(claim => claim.scraps > 0);
+  assert.equal(awards.length, 1);
+  assert.ok(awards[0].scraps >= 2 && awards[0].scraps <= 6);
+  const saved = (await loadDungeon(provider)).progress;
+  assert.equal(saved.gear.scraps, awards[0].scraps);
+  assert.equal(saved.essence, progress.essence);
+});
+
+test('Aether claims and mid-run respecs settle once and persist through reload', async t => {
+  const { collectWisp, resetAttributes } = await import('../src/dungeon/save.ts');
+  const { pendingPoints, ascend } = await import('../src/dungeon/progression.ts');
+  t.mock.method(Date, 'now', () => 1000);
+  t.mock.method(Math, 'random', () => 0.99);
+  const provider = 'aether-respec';
+  const { progress } = await loadDungeon(provider);
+  const before = { ...progress, xp: 5000, aether: 20, rage: 130, attributes: { ...progress.attributes, damage: 1, maxRage: 3 } };
+  seedProgress(provider, before);
+  const collect = () => collectWisp(provider, before.runNumber, 'aether', 5000, () => true);
+  const [claim, repeat] = await Promise.all([collect(), collect()]);
+  assert.equal(claim.aether, 3);
+  assert.equal(repeat.aether, 0);
+  const reset = () => resetAttributes(provider, claim.progress);
+  await Promise.all([reset(), reset()]);
+  const saved = (await loadDungeon(provider)).progress;
+  assert.equal(saved.aether, 13);
+  assert.equal(saved.rage, 100);
+  assert.equal(pendingPoints(saved), pendingPoints(before) + 4);
+  assert.deepEqual(saved.attributes, progress.attributes);
+  assert.equal((await resetAttributes(provider, saved)).aether, 13);
+  assert.equal(ascend({ ...saved, prestigeUnlocked: true, runEssence: 100000000n }).aether, 13);
+  seedProgress(provider, { ...before, aether: 9 });
+  const poor = (await loadDungeon(provider)).progress;
+  assert.deepEqual(await resetAttributes(provider, poor), poor);
+});
+
+test('bulk salvage respects both filters, protects gear and leaves new drops untouched on disk', async () => {
+  const { inventoryItems, salvagePreview, collect, changeGear } = await import('../src/dungeon/equipment.ts');
+  const { salvageEquipment } = await import('../src/dungeon/save.ts');
+  const provider = 'salvage-all';
+  const { progress } = await loadDungeon(provider);
+  const spare = 'rare/boots/damage';
+  const extra = 'rare/boots/haste';
+  const worn = 'rare/boots/critical';
+  const favorite = 'rare/boots/abilityPower';
+  const otherSlot = 'rare/helmet/damage';
+  const otherRarity = 'common/boots/haste';
+  const lateLock = 'rare/boots/maxRage';
+  let gear = [spare, spare, extra, worn, favorite, otherSlot, otherRarity, lateLock]
+    .reduce((g,id) => collect(g,{id,scraps:0}),progress.gear);
+  gear = changeGear(changeGear(gear,'equip',worn),'lock',favorite);
+  const visible = inventoryItems(gear,'boots','rare');
+  const preview = salvagePreview(gear,visible);
+  assert.equal(preview.count,4);
+  assert.equal(preview.scraps,60);
+  assert.deepEqual(preview.selection,{[spare]:2,[extra]:1,[lateLock]:1});
+  gear = collect(changeGear(gear,'lock',lateLock),{id:spare,scraps:0});
+  gear = collect(gear,{id:'rare/boots/autoRage',scraps:0});
+  seedProgress(provider,{...progress,gear});
+  await salvageEquipment(provider,preview.selection);
+  const saved = (await loadDungeon(provider)).progress.gear;
+  assert.equal(saved.scraps,45);
+  assert.equal(saved.owned[spare].copies,1);
+  assert.equal(saved.owned[extra],undefined);
+  for (const id of [worn,favorite,otherSlot,otherRarity,lateLock,'rare/boots/autoRage']) assert.ok(saved.owned[id]);
+  assert.deepEqual(saved.equipped,gear.equipped);
+  const all = salvagePreview(saved,inventoryItems(saved));
+  assert.equal(all.count,4);
+  const next = (await salvageEquipment(provider,all.selection)).gear;
+  assert.equal(next.scraps,45 + all.scraps);
+  assert.deepEqual(Object.keys(next.owned).sort(),[worn, favorite, lateLock].sort());
+});
+
+test('a persisted expedition survives rebirth and two claim attempts credit one shard and one XP share',async t=>{
+  let now=5000;
+  t.mock.method(Date,'now',()=>now);
+  const {expeditionAction}=await import('../src/dungeon/save.ts');
+  const provider='expedition-ledger';
+  await loadDungeon(provider);
+  seedProgress(provider,{...startCampaign(1,3000),prestigeUnlocked:true,runEssence:20000000n,familiars:{rat:{level:1,enhancements:[]}}});
+  const initial=(await loadDungeon(provider)).progress;
+  const offer=initial.expeditions.offers[0];
+  Object.assign(offer,{minutes:10,needs:{Stealth:9},xp:120,reward:{kind:'shards',amount:1}});
+  seedProgress(provider,initial);
+  const action={type:'dispatch',team:['rat'],id:offer.id};
+  const [,again]=await Promise.all([expeditionAction(provider,action),expeditionAction(provider,action)]);
+  assert.equal(again.progress.expeditions.jobs.length,1);
+  assert.equal(again.progress.expeditions.jobs[0].success,true);
+  const result=await prestigeDungeon(provider,again.progress,0);
+  assert.equal(result.ascended,true);
+  assert.deepEqual(result.progress.familiars,{});
+  assert.equal(result.progress.expeditions.jobs[0].id,offer.id);
+  await pauseDungeon(provider);
+  now+=600000;
+  const back=await loadDungeon(provider);
+  assert.equal(back.progress.expeditions.jobs[0].end,now);
+  const collect=()=>expeditionAction(provider,{type:'claim',id:offer.id});
+  await Promise.all([collect(),collect()]);
+  const final=await loadDungeon(provider);
+  assert.equal(final.runeChargeUnits,back.runeChargeUnits+2000);
+  assert.equal(final.progress.expeditions.jobs.length,0);
+  assert.deepEqual(final.progress.expeditions.roster.rat,{rank:1,xp:0,points:{}});
+  assert.equal(final.charge,0);
+});
+
+test('talent ranks are permanent, gated and charged once, and overkill stops after one enemy',async t=>{
+  t.mock.method(Date,'now',()=>1000);
+  const {learnTalent}=await import('../src/dungeon/save.ts');
+  const {talentPoints}=await import('../src/dungeon/talents.ts');
+  const provider='talents';
+  await loadDungeon(provider);
+  seedProgress(provider,{...startCampaign(1,3000),prestigeUnlocked:true,runEssence:20000000n});
+  assert.equal((await learnTalent(provider,'overflow',0)).talents,undefined);
+  await Promise.all([learnTalent(provider,'impact',0),learnTalent(provider,'impact',0)]);
+  assert.equal(talentPoints((await loadDungeon(provider)).progress),3);
+  await learnTalent(provider,'impact',1);
+  await learnTalent(provider,'impact',2);
+  const p=await learnTalent(provider,'overflow',0);
+  assert.equal(talentPoints(p),0);
+  assert.equal((await learnTalent(provider,'fortune',0)).talents.fortune,undefined);
+  const {startedAt}=await getTrackingWindow(provider,0);
+  await creditSteps(provider,startedAt,1000,[{start:0,steps:1000}]);
+  const hit=await attack(provider,p,'ultimate');
+  assert.equal(hit.charge,0);
+  const {permanentPower}=await import('../src/dungeon/balance.ts');
+  assert.equal(hit.damage,BigInt(Math.round(1600*permanentPower(3000))));
+  assert.equal(hit.progress.encounterId,'3');
+  assert.equal(hit.progress.lifetime.kills,2);
+  assert.equal(hit.progress.essence,21n);
+  const reborn=await prestigeDungeon(provider,hit.progress,0);
+  assert.equal(reborn.ascended,true);
+  assert.deepEqual(reborn.progress.talents,p.talents);
+  assert.equal(talentPoints(reborn.progress),0);
+});
+
+test('Legacy 2 begins shard accrual and Rhythm only accelerates time after investment',async t=>{
+  const {learnTalent}=await import('../src/dungeon/save.ts');
+  let now=5000;
+  t.mock.method(Date,'now',()=>now);
+  const provider='talent-shards';
+  await loadDungeon(provider);
+  seedProgress(provider,startCampaign(1,100));
+  assert.equal((await loadDungeon(provider)).runeChargeUnits,0);
+  now+=14400000;
+  assert.equal((await loadDungeon(provider)).runeChargeUnits,2000);
+  seedProgress(provider,startCampaign(1,3000));
+  await learnTalent(provider,'beacon',0);
+  await learnTalent(provider,'beacon',1);
+  await learnTalent(provider,'rhythm',0);
+  await learnTalent(provider,'rhythm',1);
+  now+=14400000;
+  assert.equal((await loadDungeon(provider)).runeChargeUnits,4400);
+  assert.equal((await loadDungeon(provider)).runeChargeUnits,4400);
+});
