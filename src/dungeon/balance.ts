@@ -1,5 +1,5 @@
 export const combatBalance = {
-  offlineDamagePercent: 10,
+  offlineDamagePercent: 100,
   baseAttacksPerSecond: 0.5,
   hastePerLevel: 0.1,
   attributeCap: 50,
@@ -13,7 +13,7 @@ export const combatBalance = {
   criticalMultiplier: 10,
   baseCriticalChance: 1,
   keenEdgeCritBonus: 10,
-  ultimateMultiplier: 1000,
+  ultimateMultiplier: 10_000,
 };
 
 export const stepsPerCharge = 1000;
@@ -26,10 +26,16 @@ export const weaponBalance = {
 };
 
 export const familiarEconomy = {
-  ratUnlockCost: 100n,
-  secondTierUnlockCost: 1_800n,
-  tierCostGrowth: 24n,
-  latePrices: { elemental: 42_000_000_000n, demon: 25_000_000_000_000n, dragon: 2_500_000_000_000_000n },
+  base: {
+    rat:       { unlockCost: 100n,                baseDps: 1 },
+    wisp:      { unlockCost: 3_500n,              baseDps: 12 },
+    skeleton:  { unlockCost: 150_000n,            baseDps: 180 },
+    treant:    { unlockCost: 5_000_000n,          baseDps: 3_000 },
+    golem:     { unlockCost: 150_000_000n,        baseDps: 60_000 },
+    elemental: { unlockCost: 5_000_000_000n,      baseDps: 1_200_000 },
+    demon:     { unlockCost: 300_000_000_000n,    baseDps: 50_000_000 },
+    dragon:    { unlockCost: 20_000_000_000_000n, baseDps: 2_000_000_000 },
+  },
   bladeLevel: 50,
   bladePercentPerLevel: 0.15,
   enhancementInvestmentPercent: 100n,
@@ -54,7 +60,9 @@ export function damageUpgradeCost(base: bigint, rank: number, growth = damageUpg
 }
 
 export const prestigeBalance = {
-  requiredDungeons: 2,
+  rebirthUnlock: 100,
+  referenceReward: 150,
+  damageBasisPoints: 100,
 };
 
 export const enemyHealthBalance = {
@@ -68,18 +76,30 @@ export const enemyHealthBalance = {
   bossMultiplier: 10,
 };
 
-export const legacyThresholds = [0, 10, 100, 800, 3000, 12000, 36000, 84000, 168000] as const;
-export const prestigeThreshold = (level: number) => legacyThresholds[level] ?? Math.round(6000 * (level - 2) ** 2);
-export const prestigeLevel = (echoes: number) => Math.max(legacyThresholds.filter(value => echoes >= value).length - 1, echoes >= prestigeThreshold(9) ? 2 + Math.floor(Math.sqrt(echoes / 6000)) : 0);
-export const permanentPower = (echoes: number) => 1 + 3.5 * Math.sqrt(Math.min(100, echoes)) * Math.max(1, echoes / 100) ** 0.38;
-export const dungeonDefense = (index: number) => index < 3 ? 1 : 3 + Math.round((index - 3) * 2.2);
-export function encounterDefense(index: number, floor: number, kind: 'ordinary' | 'guardian' | 'boss') {
-  const base = dungeonDefense(index);
-  if (index < 3 || kind === 'ordinary') return base;
-  // Odd floors are upgrade checks. The following guardian gives a little breathing room.
-  return base * (kind === 'guardian' && floor % 2 === 1 ? 3 : 2);
+export const legacyThresholds = [
+  0, 1_000, 10_000, 100_000, 1_000_000, 100_000_000,
+  10_000_000_000, 10 ** 12, 10 ** 14, 10n ** 17n, 10n ** 20n,
+] as const;
+export const prestigeThreshold = (level: number): Echoes | undefined => legacyThresholds[level];
+export type Echoes = number | bigint;
+export const exactEchoes = (value: bigint): Echoes =>
+  value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER) ? Number(value) : value;
+export const addEchoes = (left: Echoes, right: Echoes) => exactEchoes(BigInt(left) + BigInt(right));
+export const prestigeLevel = (echoes: Echoes) => legacyThresholds.filter(value => echoes >= value).length - 1;
+// Old saves can retain feature access and talent budgets above their displayed milestone.
+export const accessLevel = (gear?: { prestigeLevel: number; retainedLevel?: number }) =>
+  Math.max(gear?.prestigeLevel ?? 0, gear?.retainedLevel ?? 0);
+export const echoPowerUnits = (echoes: Echoes) => 10_000n + BigInt(echoes) * BigInt(prestigeBalance.damageBasisPoints);
+// Approximation for simulation purchase priorities only.
+export const permanentPower = (echoes: Echoes) => Number(echoPowerUnits(echoes)) / 10_000;
+export const scaledWithEchoes = (base: bigint, multiplier: number, echoes: Echoes) =>
+  roundRatio(base * BigInt(Math.round(10_000 * multiplier)) * echoPowerUnits(echoes), 100_000_000n);
+// Health alone sets encounter difficulty. Keep the defense API for gear and combat stats.
+export function encounterDefense(_index: number, _floor: number, _kind: 'ordinary' | 'guardian' | 'boss') {
+  return 1;
 }
-export const autoCastLevel = 10;
+export const autoCastLevel = 20;
+export const autoCastInterval = 10;
 
 export function ultimateWallet(steps: number) {
   return { charges: Math.floor(steps / stepsPerCharge), partialSteps: steps % stepsPerCharge };
@@ -92,3 +112,14 @@ export function roundShopCost(cost: bigint) {
   const unit = 10n ** BigInt(exponent);
   return roundRatio(cost, unit) * unit;
 }
+
+// Round the charged amount to the same hundredth of a unit shown in Infusion.
+export function roundInfusionCost(cost: bigint) {
+  if (cost < 1000n) return cost;
+  const tier = Math.floor((cost.toString().length - 1) / 3);
+  const quantum = 1000n ** BigInt(tier) / 100n;
+  return roundRatio(cost, quantum) * quantum;
+}
+
+// Apply to each payout, never to balances or crafting costs.
+export const scrapReward = (base: number) => Math.round(base * 1.5);

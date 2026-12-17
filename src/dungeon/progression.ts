@@ -1,36 +1,41 @@
+import { runEarnings } from './echoes.ts';
 import { buffValue, expeditionRules, type Board, type BuffTimers } from './expeditions.ts';
 import type { Talents } from './talents.ts';
-import { roundShopCost, prestigeThreshold, encounterDefense, permanentPower, autoCastLevel, prestigeLevel, combatBalance, damageUpgradeCost, enemyHealthBalance, prestigeBalance, roundRatio, stepsPerCharge, weaponBalance } from './balance.ts';
+import { addEchoes, exactEchoes, type Echoes, familiarEconomy, roundInfusionCost, encounterDefense, scaledWithEchoes, autoCastLevel, autoCastInterval, prestigeLevel, combatBalance, damageUpgradeCost, enemyHealthBalance, roundRatio, stepsPerCharge, weaponBalance } from './balance.ts';
 import { historicalXp, difficultyFactor, campaignDungeon, dungeons, legacyEncounterXp, previousEncounterHp, type Dungeon } from './definition.ts';
 
-import { scrapWispReward, slots, itemById, collect, emptyStats, equippedBonuses, rollLoot, setBalance, startGear, type Attribute, type Gear, type Stats } from './equipment.ts';
+import { scrapWispReward, slots, itemById, collect, emptyFragments, emptyStats, equippedBonuses, rollLoot, setBalance, startGear, type Attribute, type Gear, type Stats } from './equipment.ts';
 import { colors, emptyDust } from './runes.ts';
 import { attributeBonus, furyMultiplier, wispBalance, type Wisp, type WispBuffs } from './wisps.ts';
 import { familiars, weaponBonus, familiarDamageBonus, familiarOffer, familiarBaseDamage, type Familiar, type FamiliarHits, type FamiliarId, type FamiliarProgress, type PurchaseQuantity } from './familiars.ts';
 
+export { echoesFor } from './echoes.ts';
 export type { Attribute } from './equipment.ts';
 
-const focusDuration = 10_000;
+const enrageDuration = 10_000;
 const keenEdgeDuration = 10_000;
 
 const sunderDuration = 15_000;
-const sunderDamagePerStack = 20;
+const sunderDamagePerStack = 10;
 const sunderStackCap = 5;
 const rageSurgeTicks = 5;
-const ragePerSurgeTick = 10;
+const ragePerSurgeTick = (p: Progress, now: number) => combatRageCapacity(p, now) / 10;
+const ragePerBleedTick = 2;
+const bleedInterval = 2000;
 const tickInterval = 1000;
 export const abilitySlotCount = 5;
 export const executeHealthPercent = 20;
 
 export const abilities = {
-  crush: { icon: '\u{1F528}', name: 'Crush', level: 2, cost: 20, multiplier: 10, cooldown: 0, description: 'Deal 10× tap damage.' },
-  cleave: { icon: '\u{1F5E1}', name: 'Cleave', level: 6, cost: 10, multiplier: 8, cooldown: 0, description: 'After a critical hit, deal 8× tap damage.' },
-  rupture: { icon: '\u{1FA78}', name: 'Rupture', level: 10, cost: 40, multiplier: 4, bleedMultiplier: 3, bleedTicks: 10, cooldown: 3, description: 'Deal 4× tap damage, then 3× each second for 10 seconds. Each cast adds its own bleed. 3-second cooldown.' },
-  rageSurge: { icon: '\u{1F4A2}', name: 'Rage Surge', level: 13, cost: 0, multiplier: 0, cooldown: 24, description: 'Gain 10 rage each second for 5 seconds. 24-second cooldown.' },
-  focus: { icon: '\u{1F525}', name: 'Focus', level: 15, cost: 50, multiplier: 0, cooldown: 60, description: 'Double tap damage for 10 seconds. 60-second cooldown.' },
-  execute: { icon: '\u26A1', name: 'Terminate', level: 20, cost: 1, multiplier: 1, cooldown: 10, description: `Below ${executeHealthPercent}% enemy HP, deal one tap of damage per rage spent. 10-second cooldown.` },
-  keenEdge: { icon: '\u2726', name: 'Keen Edge', level: 30, cost: 30, multiplier: 0, cooldown: 40, description: 'Add 10 percentage points to crit chance for 10 seconds. 40-second cooldown.' },
-  sunder: { icon: '\u25C7', name: 'Guardbreak', level: 50, cost: 60, multiplier: 0, cooldown: 10, description: 'The enemy takes 20% more damage from all sources per stack for 15 seconds. Stacks up to 5. Each cast refreshes the timer. 10-second cooldown.' },
+  crush: { icon: '\u{1F528}', name: 'Crush', level: 1, cost: 20, multiplier: 10, cooldown: 0, description: 'Deal 10× tap damage.' },
+  exploit: { icon: '\u{1F5E1}', name: 'Exploit', level: 3, cost: 10, multiplier: 8, cooldown: 0, description: 'After a critical hit, deal 8× tap damage.' },
+  rupture: { icon: '\u{1FA78}', name: 'Rupture', level: 8, cost: 30, multiplier: 4, bleedMultiplier: 2, bleedTicks: 10, cooldown: 2, description: 'Deal 4× tap damage, then 2× every 2 seconds for 20 seconds. Each cast adds its own bleed. 2-second cooldown.' },
+  rageSurge: { icon: '\u{1F4A2}', name: 'Rage Surge', level: 12, cost: 0, multiplier: 0, cooldown: 30, description: 'Gain 10% of maximum rage each second for 5 seconds. 30-second cooldown.' },
+  enrage: { icon: '\u{1F525}', name: 'Enrage', level: 16, cost: 50, multiplier: 0, cooldown: 30, description: 'Double tap damage for 10 seconds. 30-second cooldown.' },
+  execute: { icon: '\u26A1', name: 'Terminate', level: 25, cost: 1, multiplier: 1, cooldown: 10, description: `Below ${executeHealthPercent}% enemy HP, deal one tap of damage per rage spent. 10-second cooldown.` },
+  keenEdge: { icon: '\u2726', name: 'Keen Edge', level: 35, cost: 30, multiplier: 0, cooldown: 30, description: 'Add 10 percentage points to crit chance for 10 seconds. 30-second cooldown.' },
+  sunder: { icon: '\u25C7', name: 'Guardbreak', level: 45, cost: 40, multiplier: 0, cooldown: 10, description: 'The enemy takes 10% more damage from all sources per stack for 15 seconds. Stacks up to 5. Each cast refreshes the timer. 10-second cooldown.' },
+  bloodFrenzy: { icon: '♦', name: 'Blood Frenzy', level: 55, cost: 20, multiplier: 0, cooldown: 20, description: 'Consume all bleeds for their remaining damage and restore 2 rage per remaining tick. 20-second cooldown.' },
 };
 
 export const attributes = {
@@ -67,7 +72,7 @@ type Sunder = { stacks: number; until: number; potency?: number; powers?: number
 export type Progress = {
   aether: number;
   lastWispExpiry?: number;
-  balanceVersion: 16;
+  balanceVersion: 21;
   expeditions?: Board;
   expeditionBuffs?: BuffTimers;
   talents?: Talents;
@@ -76,7 +81,7 @@ export type Progress = {
   runEssence: bigint;
   tutorials: string[];
   gear: Gear;
-  pendingPrestige: number;
+  pendingPrestige: Echoes;
   lastRewardedFloor?: number;
   lifetime: { kills: number; damage: bigint; taps: number; prestiges: number };
   prestigeUnlocked: boolean;
@@ -84,7 +89,7 @@ export type Progress = {
   manualAt: number;
   commanderTaps: number;
   critStreak: number;
-  focusPower?: number;
+  enragePower?: number;
   keenPower?: number;
   surgePower?: number;
   dungeonIndex: number;
@@ -101,7 +106,7 @@ export type Progress = {
   offlineDamageRemainder?: number;
   familiarRemainder?: number;
   familiars: FamiliarProgress;
-  prestigeBonus: number;
+  prestigeBonus: Echoes;
   dungeonsCleared: number;
   runNumber: number;
   rage: number;
@@ -111,8 +116,9 @@ export type Progress = {
   seenAbilities: Ability[];
   autoCastBySlot: AutoCastSlots;
   abilitySlots: (Ability | null)[];
-  cleaveReady: boolean;
-  focusUntil: number;
+  rememberedSlots?: (Ability | null)[];
+  exploitReady: boolean;
+  enrageUntil: number;
   keenEdgeUntil: number;
   bleeds: Bleed[];
   sunder: Sunder | null;
@@ -228,12 +234,20 @@ export function assignAbilitySlot(progress: Progress, slot: number, ability: Abi
   const autoCastBySlot = { ...progress.autoCastBySlot };
   if (ability === null) delete autoCastBySlot[slot];
   if (previousSlot !== -1 && displaced === null) delete autoCastBySlot[previousSlot];
-  return { ...progress, abilitySlots, autoCastBySlot };
+  const rememberedSlots = [...(progress.rememberedSlots ?? progress.abilitySlots)];
+  rememberedSlots[slot] = ability;
+  if (previousSlot !== -1) rememberedSlots[previousSlot] = displaced;
+  const duplicate = rememberedSlots.findIndex((id, index) => id === ability && index !== slot);
+  if (ability && duplicate >= 0) rememberedSlots[duplicate] = null;
+  return { ...progress, abilitySlots, autoCastBySlot, rememberedSlots };
 }
+
+export const attributeUnlock = 10;
+export const earnedPoints = (xp: number) => Math.max(0, Math.min(levelProgress(xp).level - attributeUnlock + 1, attributeCap * Object.keys(attributes).length));
 
 export function pendingPoints(progress: Progress) {
   const spent = Object.values(progress.attributes).reduce((sum, points) => sum + points, 0);
-  return Math.max(0, Math.min(levelProgress(progress.xp).level - 1, attributeCap * Object.keys(attributes).length) - spent);
+  return Math.max(0, earnedPoints(progress.xp) - spent);
 }
 
 export function allocatePoint(progress: Progress, attribute: Attribute): Progress {
@@ -255,7 +269,7 @@ export const beastmasterActive = (progress: Progress, now: number) =>
 export const combatInterval = (progress: Progress, now: number) =>
   autoAttackInterval(effectiveAttributes(progress, now).haste);
 export const combatRageCapacity = (progress: Progress, now = Date.now()) => rageCapacity(effectiveAttributes(progress, now).maxRage);
-export const perkRank = (p:Progress, key:Attribute, now:number) => p.attributes[key]+buffValue(p,'enlightenment',now);
+export const perkRank = (p:Progress, key:Attribute, _now:number) => p.attributes[key];
 export const combatAutoRage = (progress: Progress, now = Date.now()) => autoAttackRage(effectiveAttributes(progress, now).autoRage) + Number(perkRank(progress,'haste',now) >= 25);
 
 function gainXp(progress: Progress, amount: number) {
@@ -263,9 +277,13 @@ function gainXp(progress: Progress, amount: number) {
   const previousLevel = levelProgress(progress.xp).level;
   const abilitySlots = [...progress.abilitySlots];
   for (const ability of unlockedAbilities(xp)) {
-    const emptySlot = abilitySlots.indexOf(null);
-    if (emptySlot === -1) break;
-    if (!abilitySlots.includes(ability) && abilities[ability].level > previousLevel) abilitySlots[emptySlot] = ability;
+    if (abilitySlots.includes(ability) || abilities[ability].level <= previousLevel) continue;
+    const preferred = progress.rememberedSlots?.indexOf(ability) ?? -1;
+    const empty = abilitySlots.indexOf(null);
+    if (preferred >= 0) {
+      if (empty >= 0) abilitySlots[empty] = abilitySlots[preferred];
+      abilitySlots[preferred] = ability;
+    } else if (empty >= 0) abilitySlots[empty] = ability;
   }
   return { xp, abilitySlots };
 }
@@ -278,9 +296,10 @@ export function respecAttributes(progress: Progress, now = Date.now()): Progress
 
 export function essenceWispReward(progress: Progress, now = Date.now()) {
   // Snapshot passive attacks against the current target without temporary buffs or ability effects.
-  const base = { ...progress, expeditionBuffs: {}, wisps: {}, focusUntil: 0, keenEdgeUntil: 0, sunder: null, critStreak: 0 };
+  const base = { ...progress, expeditionBuffs: {}, wisps: {}, enrageUntil: 0, keenEdgeUntil: 0, sunder: null, critStreak: 0 };
   base.rage = Math.min(base.rage, combatRageCapacity(base, now));
-  const chance = criticalChance(base, now) / 100;
+  const percent = criticalChance(base, now);
+  const { any: chance, supercrit } = critOdds(percent);
   const set = activeSet(base);
   const normal = resolveAttack(base, 'auto', 0, now, () => 1)?.damage ?? 0n;
   const swings = wispBalance.essenceSeconds * attacksPerSecond(effectiveAttributes(base, now).haste);
@@ -293,15 +312,18 @@ export function essenceWispReward(progress: Progress, now = Date.now()) {
     let rolls = 0;
     const critical = resolveAttack({ ...base, critStreak: streak - 1 }, 'auto', 0, now, () => rolls++ === 0 ? 0 : 1);
     const probability = chance ** streak * (streak === maxStreak ? 1 : 1 - chance);
-    damage += (critical?.damage ?? 0n) * weightedHits(swings * chain * probability);
+    const count = swings * chain * probability;
+    const regular = supercrit ? resolveAttack({ ...base, critStreak: streak - 1 }, 'auto', 0, now, () => 1) : critical;
+    damage += (regular?.damage ?? 0n) * weightedHits(count * (1 - supercrit));
+    if (supercrit) damage += (critical?.damage ?? 0n) * weightedHits(count * supercrit);
   }
   const affected = targetDamage(base, now);
-  const familiarCrit = set === 'wildstalker' ? chance * setBalance.familiarCrit : 0;
+  const familiarCrit = set === 'wildstalker' ? percent * setBalance.familiarCrit : 0;
   for (const familiar of familiars) {
     const level = base.familiars[familiar.id]?.level;
     if (!level) continue;
     const hits = level * wispBalance.essenceSeconds / familiar.interval;
-    damage += familiarHitDamage(base, familiar, now, affected) * weightedHits(hits * (1 + familiarCrit * (combatBalance.criticalMultiplier - 1))) / familiarUnit;
+    damage += familiarHitDamage(base, familiar, now, affected) * weightedHits(hits * expectedCritPower(familiarCrit)) / familiarUnit;
   }
   return roundRatio(damage, 100_000_000n);
 }
@@ -322,7 +344,7 @@ export function catchWisp(progress: Progress, wisp: Wisp, now: number, random = 
   if (wisp === 'essence') {
     const earned = scaled(essenceWispReward(progress, now),1+buffValue(progress,'prosperity',now)/100);
     const runEssence = progress.runEssence + earned;
-    return { ...progress, essence: progress.essence + earned, runEssence, pendingPrestige: echoesFor(runEssence) };
+    return { ...progress, essence: progress.essence + earned, ...runEarnings(progress, runEssence) };
   }
   const expiry = wisp === 'attributes'
     ? Math.max(now, progress.wisps.attributes ?? 0) + wispBalance.attributeDuration
@@ -330,13 +352,13 @@ export function catchWisp(progress: Progress, wisp: Wisp, now: number, random = 
   return { ...progress, wisps: { ...progress.wisps, [wisp]: expiry } };
 }
 
-function weaponDamage(progress: Progress, multiplier: number, focus: number, now: number) {
+function weaponDamage(progress: Progress, multiplier: number, enrage: number, now: number) {
   const rank = effectiveAttributes(progress, now).damage;
-  return scaled(2n ** BigInt(progress.weaponUpgrades), multiplier * focus * (1 + rank / 10) * (1 + weaponBonus(progress.familiars) / 100) * permanentPower(progress.prestigeBonus));
+  return scaledWithEchoes(2n ** BigInt(progress.weaponUpgrades), multiplier * enrage * (1 + rank / 10) * (1 + weaponBonus(progress.familiars) / 100), progress.prestigeBonus);
 }
 
-function focusFactor(progress: Progress, now?: number) {
-  return now !== undefined && progress.focusUntil > now ? 1 + (progress.focusPower ?? 1) : 1;
+function enrageFactor(progress: Progress, now?: number) {
+  return now !== undefined && progress.enrageUntil > now ? 1 + (progress.enragePower ?? 1) : 1;
 }
 
 function manualFactor(progress: Progress, now: number) {
@@ -344,20 +366,37 @@ function manualFactor(progress: Progress, now: number) {
 }
 
 export function attackDamage(progress: Progress, now = Date.now()) {
-  return scaled(weaponDamage(progress, 1, focusFactor(progress, now), now), manualFactor(progress,now));
+  return scaled(weaponDamage(progress, 1, enrageFactor(progress, now), now), manualFactor(progress,now));
 }
 
 export function criticalChance(progress: Progress, now?: number) {
   const bonus = now !== undefined && progress.keenEdgeUntil > now ? combatBalance.keenEdgeCritBonus * (progress.keenPower ?? 1) : 0;
   const rank = effectiveAttributes(progress, now).critical;
-  return Math.min(100, combatBalance.baseCriticalChance + rank + bonus);
+  return combatBalance.baseCriticalChance + rank + bonus;
 }
 
-export function criticalMultiplier(progress: Progress, autoStreak = 0, now=Date.now()) {
+// Above 100%, the low end of the same roll upgrades guaranteed crits.
+export function critOdds(percent: number) {
+  const any = Math.min(1, percent / 100);
+  const supercrit = Math.min(1, Math.max(0, (percent - 100) / 100));
+  return { any, supercrit, ordinaryCrit: any - supercrit };
+}
+
+export function critTier(percent: number, roll: number) {
+  const { any, supercrit } = critOdds(percent);
+  return roll < supercrit ? 2 : any === 1 || roll < any ? 1 : 0;
+}
+
+export function expectedCritPower(percent: number) {
+  const { any, supercrit } = critOdds(percent);
+  return 1 - any + (any + supercrit) * combatBalance.criticalMultiplier;
+}
+
+export function criticalMultiplier(progress: Progress, autoStreak = 0, now=Date.now(), tier = 1) {
   const set = activeSet(progress);
   const base = set === 'assassin' ? setBalance.assassinCrit : combatBalance.criticalMultiplier;
   const streak = set === 'duelist' ? Math.max(0, autoStreak - 1) : 0;
-  return base * 2 ** streak + (perkRank(progress,'critical',now) >= 25 ? 0.5 : 0);
+  return base * tier * 2 ** streak + (perkRank(progress,'critical',now) >= 25 ? 0.5 : 0);
 }
 
 export function manualRage(progress: Progress) {
@@ -392,11 +431,11 @@ export function ultimateDamage(progress: Progress, now = Date.now()) {
 function baseUltimateDamage(progress: Progress, now: number) {
   const bonuses = equippedBonuses(progress.gear);
   const multiplier = (1 + 0.25 * (bonuses.effects.stride ?? 0)) * (bonuses.rings.has('comet') && currentEncounter(progress).enemy.kind === 'boss' ? 2 : 1);
-  return weaponDamage(progress, combatBalance.ultimateMultiplier * multiplier * (1 + (progress.talents?.impact ?? 0)*0.2) * (1 + buffValue(progress,'wanderer',now)/100), focusFactor(progress, now), now);
+  return weaponDamage(progress, combatBalance.ultimateMultiplier * multiplier * (1 + (progress.talents?.impact ?? 0)*0.2) * (1 + buffValue(progress,'wanderer',now)/100), enrageFactor(progress, now), now);
 }
 
 export function abilityBuffEndsAt(progress: Progress, action: Ability) {
-  if (action === 'focus') return progress.focusUntil;
+  if (action === 'enrage') return progress.enrageUntil;
   if (action === 'keenEdge') return progress.keenEdgeUntil;
   if (action === 'rageSurge' && progress.rageSurge) {
     return progress.rageSurge.nextTick + (progress.rageSurge.remaining - 1) * tickInterval;
@@ -433,28 +472,30 @@ export function abilityDescription(progress: Progress, action: Ability, now=Date
   const seconds = ability.cooldown * (perkRank(progress,'abilityPower',now) >= 25 ? 0.9 : 1);
   const cooldown = ability.cooldown ? ` ${seconds}s cooldown.` : '';
   switch (action) {
-    case 'cleave': return ['After a critical hit, deal ', direct(ability.multiplier), '\u00d7 tap damage.'];
+    case 'exploit': return ['After a critical hit, deal ', direct(ability.multiplier), '\u00d7 tap damage.'];
     case 'crush': return ['Deal ', direct(ability.multiplier), '\u00d7 tap damage.'];
-    case 'rupture': return ['Deal ', direct(abilities.rupture.multiplier), '\u00d7 tap damage, then ', effect(abilities.rupture.bleedMultiplier), `\u00d7 each second for ${abilities.rupture.bleedTicks}s. Each cast adds its own bleed.`, cooldown];
-    case 'rageSurge': return ['Gain ', effect(ragePerSurgeTick), ` rage per second for ${rageSurgeTicks}s.`, cooldown];
-    case 'focus': return ['Gain ', effect(1, 1), `\u00d7 tap damage for ${focusDuration / 1000}s.`, cooldown];
+    case 'rupture': return ['Deal ', direct(abilities.rupture.multiplier), '\u00d7 tap damage, then ', effect(abilities.rupture.bleedMultiplier), `\u00d7 every 2 seconds for ${abilities.rupture.bleedTicks * bleedInterval / 1000}s. Each cast adds its own bleed.`, cooldown];
+    case 'rageSurge': return ['Gain ', effect(10), '% of maximum rage (', effect(ragePerSurgeTick(progress,now)), `) per second for ${rageSurgeTicks}s.`, cooldown];
+    case 'enrage': return ['Deal ', effect(1, 1), `\u00d7 tap damage for ${enrageDuration / 1000}s.`, cooldown];
     case 'execute': return [`Below ${executeHealthPercent}% enemy HP, deal `, direct(ability.multiplier), '\u00d7 tap damage per rage spent.', cooldown];
     case 'keenEdge': return ['Add ', effect(combatBalance.keenEdgeCritBonus), ` percentage points of critical chance for ${keenEdgeDuration / 1000}s.`, cooldown];
-    case 'sunder': return ['The enemy takes ', effect(sunderDamagePerStack), `% more damage per stack for ${sunderDuration / 1000}s, up to ${sunderStackCap} stacks. Each cast refreshes the timer.`, cooldown];
+    case 'bloodFrenzy': return ['Consume all bleeds for their remaining damage and gain ', effect(ragePerBleedTick), ' rage per remaining tick. Requires a bleed.', cooldown];
+    case 'sunder': return ['The enemy takes ', effect(sunderDamagePerStack), `% more damage from all sources per stack for ${sunderDuration / 1000}s, up to ${sunderStackCap} stacks. Each cast refreshes the timer.`, cooldown];
   }
 }
 
 export function abilityReady(progress: Progress, action: Ability, now: number) {
   const ability = abilities[action];
-  return progress.hp > 0 && progress.abilitySlots.includes(action) && levelProgress(progress.xp).level >= ability.level &&
-    progress.rage >= Math.max(action === 'execute' ? 1 : 0, abilityCost(progress, action,now)) && (!ability.cooldown || (progress.cooldowns[action] ?? 0) <= now) &&
-    (action !== 'cleave' || progress.cleaveReady) && (action !== 'rageSurge' || !progress.rageSurge) &&
+  return progress.offlineSince === undefined && progress.hp > 0 && progress.abilitySlots.includes(action) && levelProgress(progress.xp).level >= ability.level &&
+    (action === 'execute' ? progress.rage > 0 : progress.rage >= abilityCost(progress, action,now)) && (!ability.cooldown || (progress.cooldowns[action] ?? 0) <= now) &&
+    (action !== 'bloodFrenzy' || progress.bleeds.length > 0) &&
+    (action !== 'exploit' || progress.exploitReady) && (action !== 'rageSurge' || !progress.rageSurge) &&
     (action !== 'execute' || executeWindowOpen(progress.hp, currentEncounter(progress).enemy.hp)) &&
     abilityBuffEndsAt(progress, action) <= now;
 }
 
 export function autoCastSlots(characterLevel: number) {
-  return Math.min(abilitySlotCount, Math.floor(characterLevel / autoCastLevel));
+  return Math.min(abilitySlotCount, Math.max(0, 1 + Math.floor((characterLevel - autoCastLevel) / autoCastInterval)));
 }
 
 export function configureAutoCast(progress: Progress, slot: number, mode: AutoCastMode | null): Progress {
@@ -495,19 +536,20 @@ export function damageAgainstEnemy(progress: Progress, damage: bigint, now: numb
   return damage ? roundRatio(adjusted, BigInt(currentDefense(progress))) || 1n : 0n;
 }
 
-function advanceTicks<Tick extends TimedTicks>(effect: Tick, now: number): Tick | null {
+function advanceTicks<Tick extends TimedTicks>(effect: Tick, now: number, interval = tickInterval): Tick | null {
   if (effect.remaining <= 1) return null;
-  const nextTick = effect.nextTick + tickInterval;
-  return { ...effect, remaining: effect.remaining - 1, nextTick: nextTick > now ? nextTick : now + tickInterval };
+  const nextTick = effect.nextTick + interval;
+  return { ...effect, remaining: effect.remaining - 1, nextTick: nextTick > now ? nextTick : now + interval };
 }
 
 function addRage(progress: Progress, amount: number, now: number) {
   return Math.min(combatRageCapacity(progress, now), progress.rage + amount);
 }
 
-type Move = { progress: Progress; damage: bigint; spend: number; critical: boolean };
+type Move = { progress: Progress; damage: bigint; spend: number; critical: boolean; supercrit: boolean };
 export function resolveAttack(progress: Progress, action: Attack, stepBalance: number, now = Date.now(), roll = Math.random, autocast = false): Move | null {
-  if (autocast && (progress.offlineSince !== undefined || !autoCastSlots(levelProgress(progress.xp).level))) return null;
+  if (progress.offlineSince !== undefined && typeof action === 'string' && (action in abilities || action === 'bleed' || action === 'rageTick')) return null;
+  if (autocast && !autoCastSlots(levelProgress(progress.xp).level)) return null;
   if (progress.wisps.attributes && progress.wisps.attributes <= now) {
     const { attributes: _expired, ...wisps } = progress.wisps;
     progress = { ...progress, wisps, rage: Math.min(progress.rage, combatRageCapacity(progress, now)) };
@@ -537,10 +579,10 @@ export function familiarHitDamage(progress: Progress, familiar: Familiar, now: n
   const set = gear.active;
   const idle = beastmasterActive(progress, now) ? setBalance.idleDamage : 1;
   const base = familiarBaseDamage(familiar, state);
-  const inherited = gear.rings.has('caller') ? scaled(weaponDamage(progress, 1, focusFactor(progress, now), now), 0.02) : 0n;
+  const inherited = gear.rings.has('caller') ? scaled(weaponDamage(progress, 1, enrageFactor(progress, now), now), 0.02) : 0n;
   const rageBoost = set === 'summoner' ? 1 + progress.rage * setBalance.rageDamage / 100 : 1;
-  const raw = inherited + scaled(base, (1 + familiarDamageBonus(stats.familiarDamage) / 100) *
-    (permanentPower(progress.prestigeBonus)) * rageBoost * idle * (1 + 0.15 * (gear.effects.chorus ?? 0)));
+  const raw = inherited + scaledWithEchoes(base, (1 + familiarDamageBonus(stats.familiarDamage) / 100) *
+    rageBoost * idle * (1 + 0.15 * (gear.effects.chorus ?? 0)), progress.prestigeBonus);
   const rank = progress.expeditions?.roster[familiar.id]?.rank ?? 0;
   const hit = affected(perkRank(progress,'familiarDamage',now) >= 25 && currentEncounter(progress).enemy.kind !== 'ordinary' ? scaled(raw, 1.25) : raw);
   return hit * BigInt(100 + rank * expeditionRules.damagePercent) * BigInt(100 + buffValue(progress,'companionship',now));
@@ -549,12 +591,14 @@ export function familiarHitDamage(progress: Progress, familiar: Familiar, now: n
 
 export function familiarCombatStats(progress: Progress, now: number) {
   const affected = targetDamage(progress, now);
-  const critChance = activeSet(progress) === 'wildstalker' ? criticalChance(progress, now) * setBalance.familiarCrit / 100 : 0;
+  const critChance = activeSet(progress) === 'wildstalker' ? criticalChance(progress, now) * setBalance.familiarCrit : 0;
   const rows = familiars.map(familiar => {
     const level = progress.familiars[familiar.id]?.level ?? 0;
-    const damage = Number(familiarHitDamage(progress, familiar, now, affected))/Number(familiarUnit);
+    const units = familiarHitDamage(progress, familiar, now, affected);
+    // Convert only the final display value after removing the fixed-point scale.
+    const damage = Number(units / familiarUnit) + Number(units % familiarUnit) / Number(familiarUnit);
     const speed = level / familiar.interval;
-    return { level, damage, speed, dps: damage * speed * (1 + critChance * (combatBalance.criticalMultiplier - 1)) };
+    return { level, damage, speed, dps: damage * speed * expectedCritPower(critChance) };
   });
   return { rows, total: rows.reduce((sum, row) => sum + row.dps, 0) };
 }
@@ -564,13 +608,13 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
   const gear = equippedBonuses(progress.gear);
   const affected = targetDamage(progress, now);
   let damage = 0n;
-  let critical = false;
+  let critical = false, supercrit = false;
   let spend = 0;
   const set = activeSet(progress);
   const autoRage = combatAutoRage(progress, now);
   const idle = beastmasterActive(progress, now) ? setBalance.idleDamage : 1;
   const critPower = set === 'assassin' ? setBalance.assassinCrit : combatBalance.criticalMultiplier;
-  const canCleave = levelProgress(progress.xp).level >= abilities.cleave.level;
+  const canExploit = levelProgress(progress.xp).level >= abilities.exploit.level;
 
   function familiarAttack(hits: FamiliarHits) {
     for (const familiar of familiars) {
@@ -580,8 +624,14 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
       const normal = familiarHitDamage(progress, familiar, now, affected);
       let units = normal * BigInt(count) + BigInt(progress.familiarRemainder??0);
       if (set === 'wildstalker') {
-        const chance = criticalChance(progress, now) * setBalance.familiarCrit / 100;
-        for (let swing = 0; swing < count; swing++) if (roll() < chance) { units += normal * BigInt(combatBalance.criticalMultiplier - 1); critical = true; }
+        const chance = criticalChance(progress, now) * setBalance.familiarCrit;
+        for (let swing = 0; swing < count; swing++) {
+          const tier = critTier(chance, roll());
+          if (!tier) continue;
+          units += normal * BigInt(combatBalance.criticalMultiplier * tier - 1);
+          critical = true;
+          supercrit ||= tier === 2;
+        }
       }
       damage += units/familiarUnit;
       const remainder=Number(units%familiarUnit);
@@ -594,7 +644,9 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
     const manual = kind === 'normal';
     if (manual && genuine) progress = { ...progress, manualAt: now, hasTappedToAttack: true, lifetime: { ...progress.lifetime, taps: progress.lifetime.taps + 1 } };
     do {
-      const crit = roll() < criticalChance(progress, now) / 100;
+      const tier = critTier(criticalChance(progress, now), roll());
+      const crit = tier > 0;
+      supercrit ||= tier === 2;
       const streak = !manual && set === 'duelist' ? crit ? Math.min(setBalance.streakCap, progress.critStreak + 1) : 0 : progress.critStreak;
       let multiplier = 1;
       let rage = manual ? manualRage(progress) : autoRage;
@@ -610,12 +662,12 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
         progress = { ...progress, rage: progress.rage - setBalance.bloodCost };
         multiplier *= setBalance.bloodDamage;
       }
-      const hit = affected(weaponDamage(progress, multiplier * (manual ? 1 : idle), focusFactor(progress, now), now));
+      const hit = affected(weaponDamage(progress, multiplier * (manual ? 1 : idle), enrageFactor(progress, now), now));
       const normal = manual ? scaled(hit,manualFactor(progress,now)) : hit;
-      damage += crit ? scaled(normal, criticalMultiplier(progress, manual ? 0 : streak,now)) : normal;
+      damage += crit ? scaled(normal, criticalMultiplier(progress, manual ? 0 : streak, now, tier)) : normal;
       critical ||= crit;
       progress = { ...progress, rage: addRage(progress, rage, now), critStreak: streak,
-        cleaveReady: progress.cleaveReady || (crit && canCleave && action !== 'cleave') };
+        exploitReady: progress.exploitReady || (crit && canExploit && action !== 'exploit') };
       if (!manual && set === 'chronomancer') {
         const cooldowns = { ...progress.cooldowns };
         for (const id of abilityOptions) if ((cooldowns[id] ?? 0) > now) cooldowns[id] = Math.max(now, cooldowns[id]! - setBalance.cooldownMs);
@@ -632,6 +684,7 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
     }
   }
 
+  const tickDamage = (bleed: Bleed) => affected(scaled(bleed.damage, 1 + buffValue(progress,'empowerment',now)/100));
   if (typeof action === 'object') {
     familiarAttack(action.familiarHits ?? {});
     if (!damage) return null;
@@ -643,8 +696,8 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
   } else if (action === 'bleed') {
     const bleeds = progress.bleeds.flatMap(bleed => {
       if (bleed.nextTick > now) return [bleed];
-      damage += affected(scaled(bleed.damage,1+buffValue(progress,'empowerment',now)/100));
-      const next = advanceTicks(bleed, now);
+      damage += tickDamage(bleed);
+      const next = advanceTicks(bleed, now, bleedInterval);
       return next ? [next] : [];
     });
     if (!damage) return null;
@@ -652,29 +705,40 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
   } else if (action === 'rageTick') {
     const surge = progress.rageSurge;
     if (!surge || surge.nextTick > now) return null;
-    progress = { ...progress, rage: addRage(progress, ragePerSurgeTick * (progress.surgePower ?? 1), now), rageSurge: advanceTicks(surge, now) };
+    progress = { ...progress, rage: addRage(progress, ragePerSurgeTick(progress, now) * (progress.surgePower ?? 1), now), rageSurge: advanceTicks(surge, now) };
   } else if (action === 'normal' || action === 'auto') characterAttack(action, true);
   else {
     if (!abilityReady(progress, action, now)) return null;
     const ability = abilities[action];
     const cost = abilityCost(progress, action,now);
     const power = abilityEffectiveness(progress, action, now);
-    const focus = focusFactor(progress, now);
+    const enrage = enrageFactor(progress, now);
     const attackPower = power * (set === 'warlord' ? 1 + (progress.rage - cost) * setBalance.rageDamage / 100 : 1);
-    progress = { ...progress, rage: progress.rage - cost, cleaveReady: action !== 'cleave' && progress.cleaveReady,
+    progress = { ...progress, rage: progress.rage - cost, exploitReady: action !== 'exploit' && progress.exploitReady,
       cooldowns: ability.cooldown ? { ...progress.cooldowns, [action]: now + ability.cooldown * (perkRank(progress,'abilityPower',now) >= 25 ? 900 : 1000) } : progress.cooldowns,
       seenAbilities: progress.seenAbilities.includes(action) ? progress.seenAbilities : [...progress.seenAbilities, action] };
 
     function cast() {
-      const chance = Math.min(100, criticalChance(progress, now) + (set === 'executioner' ? setBalance.executionerCrit : 0));
-      const crit = ability.multiplier > 0 && roll() < chance / 100;
+      if (action === 'bloodFrenzy') {
+        let ticks = 0;
+        for (const bleed of progress.bleeds) {
+          damage += tickDamage(bleed) * BigInt(bleed.remaining);
+          ticks += bleed.remaining;
+        }
+        progress = { ...progress, bleeds: [], rage: addRage(progress, ticks * ragePerBleedTick * power, now) };
+        return false;
+      }
+      const chance = criticalChance(progress, now) + (set === 'executioner' ? setBalance.executionerCrit : 0);
+      const tier = ability.multiplier > 0 ? critTier(chance, roll()) : 0;
+      const crit = tier > 0;
+      supercrit ||= tier === 2;
       const multiplier = action === 'execute' ? cost : ability.multiplier;
       const extra = multiplier > 0 && !autocast && set === 'spellblade' ? setBalance.spellbladeTaps : 0;
-      const normal = affected(weaponDamage(progress, (multiplier + extra) * (1 + 0.12 * (gear.effects.fury ?? 0)) * attackPower * (1+buffValue(progress,'empowerment',now)/100) * (perkRank(progress,'abilityPower',now) >= 50 ? 1.3 : 1), focus, now));
-      damage += crit ? normal * BigInt(critPower) : normal;
+      const normal = affected(weaponDamage(progress, (multiplier + extra) * (1 + 0.12 * (gear.effects.fury ?? 0)) * attackPower * (1+buffValue(progress,'empowerment',now)/100) * (perkRank(progress,'abilityPower',now) >= 50 ? 1.3 : 1), enrage, now));
+      damage += crit ? normal * BigInt(critPower * tier) : normal;
       critical ||= crit;
-      if (crit && canCleave && action !== 'cleave') progress = { ...progress, cleaveReady: true };
-      if (action === 'focus') progress = { ...progress, focusUntil: now + focusDuration, focusPower: power };
+      if (crit && canExploit && action !== 'exploit') progress = { ...progress, exploitReady: true };
+      if (action === 'enrage') progress = { ...progress, enrageUntil: now + enrageDuration, enragePower: power };
       if (action === 'keenEdge') progress = { ...progress, keenEdgeUntil: now + keenEdgeDuration, keenPower: power };
       if (action === 'rageSurge') progress = { ...progress, rageSurge: { remaining: rageSurgeTicks, nextTick: now + tickInterval }, surgePower: power };
       if (action === 'sunder') {
@@ -686,27 +750,27 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
           ...(powers.some(value => value !== 1) ? { powers, potency } : {}) } };
       }
       if (action === 'rupture') progress = { ...progress, bleeds: [...progress.bleeds, {
-        damage: weaponDamage(progress, abilities.rupture.bleedMultiplier * attackPower, focus, now), remaining: abilities.rupture.bleedTicks, nextTick: now + tickInterval,
+        damage: weaponDamage(progress, abilities.rupture.bleedMultiplier * attackPower, enrage, now), remaining: abilities.rupture.bleedTicks, nextTick: now + bleedInterval,
       }] };
       return crit;
     }
 
     const crit = cast();
     if ((set === 'spellweaver' && crit) || (set === 'overlord' && roll() < Math.min(1, Object.keys(progress.familiars).length * setBalance.councilChance))) {
-      const repeatsBuff = action === 'rageSurge' || action === 'focus' || action === 'keenEdge';
+      const repeatsBuff = action === 'rageSurge' || action === 'enrage' || action === 'keenEdge';
       if (repeatsBuff) {
         if (action === 'rageSurge') progress = { ...progress, surgePower: 2 * power };
-        if (action === 'focus') progress = { ...progress, focusPower: 2 * power };
+        if (action === 'enrage') progress = { ...progress, enragePower: 2 * power };
         if (action === 'keenEdge') progress = { ...progress, keenPower: 2 * power };
       } else cast();
     }
     if (action !== 'execute' && perkRank(progress,'autoRage',now) >= 50) progress = { ...progress, rage: Math.min(combatRageCapacity(progress, now), progress.rage + cost / 5) };
     if (set === 'juggernaut') characterAttack('auto', false);
   }
-  return { damage, progress, spend, critical };
+  return { damage, progress, spend, critical, supercrit };
 }
 
-export type Upgrade = 'weapon' | { familiar: FamiliarId; quantity: PurchaseQuantity } | { familiar: FamiliarId; enhancement: number };
+export type Upgrade = 'weapon' | { familiar: FamiliarId; blade: true } | { familiar: FamiliarId; quantity: PurchaseQuantity } | { familiar: FamiliarId; enhancement: number };
 
 export function upgradeCost(progress: Progress) {
   const { earlyPrices, laterBasePrice, lateRank, lateCostGrowth } = weaponBalance;
@@ -714,7 +778,7 @@ export function upgradeCost(progress: Progress) {
   const earlyPrice = earlyPrices[rank];
   if (earlyPrice !== undefined) return earlyPrice;
   const base = damageUpgradeCost(laterBasePrice, Math.min(rank, lateRank) - earlyPrices.length);
-  return roundShopCost(rank > lateRank ? damageUpgradeCost(base, rank - lateRank, lateCostGrowth) : base);
+  return roundInfusionCost(rank > lateRank ? damageUpgradeCost(base, rank - lateRank, lateCostGrowth) : base);
 }
 
 export function buyUpgrade(progress: Progress, kind: Upgrade): Progress {
@@ -726,6 +790,13 @@ export function buyUpgrade(progress: Progress, kind: Upgrade): Progress {
   const familiar = familiars.find(({ id }) => id === kind.familiar);
   if (!familiar) return progress;
   const state = progress.familiars[familiar.id] ?? { level: 0, enhancements: [] };
+  if ('blade' in kind) {
+    if (state.blade || state.level < familiarEconomy.bladeLevel || progress.essence < familiar.bladeCost) return progress;
+    return {
+      ...progress, essence: progress.essence - familiar.bladeCost,
+      familiars: { ...progress.familiars, [familiar.id]: { ...state, blade: true } },
+    };
+  }
   if ('enhancement' in kind) {
     const offer = familiar.enhancements.find(({ level }) => level === kind.enhancement);
     if (!offer || state.level < offer.level || state.enhancements.includes(offer.level) || progress.essence < offer.cost) return progress;
@@ -742,27 +813,31 @@ export function buyUpgrade(progress: Progress, kind: Upgrade): Progress {
   };
 }
 
-const echoThreshold = dungeons.slice(0, 2).flatMap(d => d.floors).flatMap(f => f.encounters).reduce((n, e) => n + e.hp, 0n);
-export function echoesFor(earned: bigint) {
-  if (earned <= 0n) return 0;
-  const amount = Number(earned);
-  return Math.min(Number.MAX_SAFE_INTEGER, Math.floor(10 * Math.cbrt(amount / Number(echoThreshold))));
+export function prestigeReward(progress: Progress) {
+  const { prestigeUnlocked, pendingPrestige } = runEarnings(progress, progress.runEssence);
+  return prestigeUnlocked ? pendingPrestige : 0;
 }
 
-export function prestigeReward(progress: Progress) {
-  return progress.prestigeUnlocked ? echoesFor(progress.runEssence) : 0;
+function starterSlots(preferences: Progress['abilitySlots']) {
+  const slots = Array<Ability | null>(abilitySlotCount).fill(null);
+  slots[Math.max(0,preferences.indexOf('crush'))] = 'crush';
+  return slots;
 }
 
 export function ascend(progress: Progress): Progress {
   const reward = prestigeReward(progress);
-  return reward ? {
-    ...startCampaign(progress.runNumber + 1, progress.prestigeBonus + reward),
+  if (!reward) return progress;
+  const fresh = startCampaign(progress.runNumber + 1, addEchoes(progress.prestigeBonus, reward));
+  return {
+    ...fresh,
     ...(progress.expeditions && { expeditions: progress.expeditions }),
     ...(progress.talents && { talents: progress.talents }),
     ...(progress.rhythmSince && { rhythmSince: progress.rhythmSince }),
-    aether: progress.aether, tutorials: progress.tutorials, seenAbilities: progress.seenAbilities, abilitySlots: progress.abilitySlots.slice(0, abilitySlotCount), familiarQuantity: progress.familiarQuantity ?? 1,
-    gear: { ...progress.gear, prestigeLevel: prestigeLevel(progress.prestigeBonus + reward) }, lifetime: { ...progress.lifetime, prestiges: progress.lifetime.prestiges + 1 }, prestigeUnlocked: true, hasTappedToAttack: progress.hasTappedToAttack,
-  } : progress;
+    aether: progress.aether, tutorials: progress.tutorials, seenAbilities: progress.seenAbilities,
+    rememberedSlots: progress.rememberedSlots ?? progress.abilitySlots,
+    abilitySlots: starterSlots(progress.rememberedSlots ?? progress.abilitySlots), familiarQuantity: progress.familiarQuantity ?? 1,
+    gear: { ...progress.gear, prestigeLevel: fresh.gear.prestigeLevel }, lifetime: { ...progress.lifetime, prestiges: progress.lifetime.prestiges + 1 }, prestigeUnlocked: true, hasTappedToAttack: progress.hasTappedToAttack,
+  };
 }
 
 function openDungeon(dungeonIndex: number) {
@@ -771,12 +846,12 @@ function openDungeon(dungeonIndex: number) {
   return { dungeonIndex, floorId: floor.id, encounterId: enemy.id, hp: enemy.hp };
 }
 
-export function startCampaign(runNumber = 1, prestigeBonus = 0): Progress {
+export function startCampaign(runNumber = 1, prestigeBonus: Echoes = 0): Progress {
   return {
-    ...openDungeon(0), aether: 0, familiarQuantity: 1, balanceVersion: 16, runEssence: 0n, tutorials: [], xp: 0, essence: 0n, weaponUpgrades: 0, familiars: {}, prestigeBonus, dungeonsCleared: 0, runNumber,
+    ...openDungeon(0), aether: 0, familiarQuantity: 1, balanceVersion: 21, runEssence: 0n, tutorials: [], xp: 0, essence: 0n, weaponUpgrades: 0, familiars: {}, prestigeBonus, dungeonsCleared: 0, runNumber,
     rage: 0, hasTappedToAttack: false, cooldowns: {}, attributes: { ...emptyStats },
-    lastRewardedFloor: 0, gear: startGear(prestigeLevel(prestigeBonus)), lifetime: { kills: 0, damage: 0n, taps: 0, prestiges: 0 }, pendingPrestige: 0, prestigeUnlocked: false, manualAt: 0, commanderTaps: 0, critStreak: 0, wisps: {},
-    seenAbilities: [], autoCastBySlot: {}, abilitySlots: defaultAbilitySlots(0), cleaveReady: false, focusUntil: 0, keenEdgeUntil: 0, bleeds: [], sunder: null, rageSurge: null,
+    lastRewardedFloor: 0, gear: startGear(prestigeLevel(prestigeBonus)), lifetime: { kills: 0, damage: 0n, taps: 0, prestiges: 0 }, pendingPrestige: 0, prestigeUnlocked: prestigeBonus > 0, manualAt: 0, commanderTaps: 0, critStreak: 0, wisps: {},
+    seenAbilities: [], autoCastBySlot: {}, abilitySlots: defaultAbilitySlots(0), exploitReady: false, enrageUntil: 0, keenEdgeUntil: 0, bleeds: [], sunder: null, rageSurge: null,
   };
 }
 
@@ -790,7 +865,7 @@ export function beginNextRun(progress: Progress): Progress {
   const dungeonIndex = progress.dungeonIndex + 1;
   return {
     ...progress, ...openDungeon(dungeonIndex), gear: { ...progress.gear, highestDungeon: Math.max(progress.gear.highestDungeon, dungeonIndex + 1) }, offlineFloorCleared: false, runNumber: progress.runNumber + 1,
-    rage: 0, cooldowns: {}, cleaveReady: false, focusUntil: 0, keenEdgeUntil: 0, bleeds: [], sunder: null, rageSurge: null,
+    rage: 0, cooldowns: {}, exploitReady: false, enrageUntil: 0, keenEdgeUntil: 0, bleeds: [], sunder: null, rageSurge: null,
   };
 }
 
@@ -804,8 +879,8 @@ export function currentEncounter(progress: Progress) {
 
 type SavedBleed = TimedTicks & { damage: string | bigint | number };
 
-type SavedProgress = Partial<Pick<Progress, 'aether' | 'gear' | 'pendingPrestige' | 'prestigeUnlocked' | 'wisps' | 'manualAt' | 'commanderTaps' | 'critStreak'>> & Omit<Progress, 'aether' | 'gear' | 'pendingPrestige' | 'prestigeUnlocked' | 'wisps' | 'manualAt' | 'commanderTaps' | 'critStreak' | 'familiarQuantity' | 'runEssence' | 'tutorials' | 'lifetime' | 'balanceVersion' | 'essence' | 'hp' | 'familiars' | 'prestigeBonus' | 'dungeonsCleared' | 'hasTappedToAttack' | 'attributes' | 'focusUntil' | 'keenEdgeUntil' | 'bleeds' | 'autoCastBySlot' | 'abilitySlots' | 'sunder' | 'rageSurge'> & {
-  balanceVersion?: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
+type SavedProgress = Partial<Pick<Progress, 'aether' | 'gear' | 'pendingPrestige' | 'prestigeUnlocked' | 'wisps' | 'manualAt' | 'commanderTaps' | 'critStreak'>> & Omit<Progress, 'aether' | 'gear' | 'pendingPrestige' | 'prestigeUnlocked' | 'wisps' | 'manualAt' | 'commanderTaps' | 'critStreak' | 'familiarQuantity' | 'runEssence' | 'tutorials' | 'lifetime' | 'balanceVersion' | 'essence' | 'hp' | 'familiars' | 'prestigeBonus' | 'dungeonsCleared' | 'hasTappedToAttack' | 'attributes' | 'enrageUntil' | 'keenEdgeUntil' | 'bleeds' | 'autoCastBySlot' | 'abilitySlots' | 'sunder' | 'rageSurge'> & {
+  balanceVersion?: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21;
   hp: string | number | bigint;
   lifetime?: { kills: number; damage: string | bigint; taps?: number; prestiges: number };
   tutorials?: string[];
@@ -816,11 +891,11 @@ type SavedProgress = Partial<Pick<Progress, 'aether' | 'gear' | 'pendingPrestige
   flyingSword?: boolean;
   swordUpgrades?: number;
   companions?: unknown;
-  prestigeBonus?: number;
+  prestigeBonus?: Echoes | string;
   dungeonsCleared?: number;
   hasTappedToAttack?: boolean;
   attributes: { damage: number; critical: number; haste?: number; autoRage?: number; maxRage?: number; familiarDamage?: number; abilityPower?: number; recovery?: number; capacity?: number; speed?: number; rage?: number };
-  focusUntil?: number;
+  enrageUntil?: number;
   keenEdgeUntil?: number;
   bleed?: SavedBleed | null;
   bleeds?: SavedBleed[];
@@ -843,7 +918,27 @@ function legacyWeaponCost(rank: number) {
   return (140n * 33n ** power + denominator - 1n) / denominator;
 }
 
+// Rename the old IDs before resolving ability references or filtering autocast slots.
+function migrateWarrior(saved: SavedProgress): SavedProgress {
+  const { focusUntil, focusPower, cleaveReady, ...state } = saved as SavedProgress & {
+    focusUntil?: number; focusPower?: number; cleaveReady?: boolean;
+  };
+  const rename = (id: string): Ability => (id === 'cleave' ? 'exploit' : id === 'focus' ? 'enrage' : id) as Ability;
+  const renameKeys = (map: object) => Object.fromEntries(Object.entries(map).map(([k,v]) => [rename(k),v]));
+  return {
+    ...state,
+    enrageUntil: focusUntil ?? saved.enrageUntil,
+    ...(focusPower !== undefined && { enragePower: focusPower }),
+    exploitReady: cleaveReady ?? saved.exploitReady ?? false,
+    abilitySlots: saved.abilitySlots?.map(id => id && rename(id)),
+    seenAbilities: (saved.seenAbilities ?? []).map(rename),
+    cooldowns: renameKeys(saved.cooldowns ?? {}),
+    autoCast: Array.isArray(saved.autoCast) ? saved.autoCast.map(rename) : renameKeys(saved.autoCast ?? {}),
+  };
+}
+
 export function migrateCampaign(saved: SavedProgress): Progress {
+  if ((saved.balanceVersion ?? 0) < 17) saved = migrateWarrior(saved);
   const { gold: oldGold, flyingSword: _sword, swordUpgrades: _ranks, companions: _companions, autoCast: legacyAutoCast, bleed, ...rest } = saved;
   const { damage, critical, speed, haste, autoRage, maxRage = 0, familiarDamage = 0 } = saved.attributes;
   const storedAutoCast: LegacyAutoCastSettings = Array.isArray(legacyAutoCast)
@@ -859,6 +954,11 @@ export function migrateCampaign(saved: SavedProgress): Progress {
     familiarProgress = Object.fromEntries(Object.entries(familiarProgress).map(([id, state]) =>
       [id, { ...state, enhancements: state.enhancements.map(level => level === 25 ? 20 : level) }]));
   }
+  if ((saved.balanceVersion ?? 0) < 20) {
+    // Previously the level-50 familiar enhancement included the weapon blade.
+    familiarProgress = Object.fromEntries(Object.entries(familiarProgress).map(([id, state]) =>
+      [id, state.enhancements.includes(familiarEconomy.bladeLevel) ? { ...state, blade: true } : state]));
+  }
   if ((saved.balanceVersion ?? 0) < 14) {
     const old = progressOnCurve(xp, levelXpPercent);
     const start = characterThreshold(old.level);
@@ -866,31 +966,34 @@ export function migrateCampaign(saved: SavedProgress): Progress {
   }
   const abilitySlots = (saved.abilitySlots ?? defaultAbilitySlots(xp, storedAutoCast)).slice(0, abilitySlotCount);
   const level = levelProgress(xp).level;
-  if (level >= abilities.crush.level && level < abilities.cleave.level && !abilitySlots.includes('crush')) {
-    const oldStarter = abilitySlots.indexOf('cleave');
-    if (oldStarter !== -1) abilitySlots[oldStarter] = 'crush';
+  let rememberedSlots = saved.rememberedSlots;
+  if (abilitySlots.some(id => id && abilities[id].level > level)) {
+    rememberedSlots ??= [...abilitySlots];
+    abilitySlots.forEach((id,slot) => { if (id && abilities[id].level > level) abilitySlots[slot] = null; });
   }
+  if (level < abilities.exploit.level && !abilitySlots.includes('crush')) abilitySlots[0] = 'crush';
   const capacity = autoCastSlots(level);
   while (abilitySlots.length < abilitySlotCount) abilitySlots.push(null);
   const autoCastBySlot: AutoCastSlots = {};
   abilitySlots.forEach((ability, slot) => {
     if (!ability) return;
-    const mode = saved.autoCastBySlot?.[slot] ?? storedAutoCast[ability];
+    const mode = (saved.abilitySlots?.[slot] === ability || !saved.abilitySlots ? saved.autoCastBySlot?.[slot] : undefined) ?? storedAutoCast[ability];
     if (mode && abilities[ability].level <= levelProgress(xp).level && Object.keys(autoCastBySlot).length < capacity) autoCastBySlot[slot] = mode;
   });
   const hp = typeof saved.hp === 'number' ? BigInt(saved.hp > 0 ? Math.max(1, Math.round(saved.hp)) : 0) : BigInt(saved.hp);
   const progress: Progress = {
     ...rest,
-    cleaveReady: level >= abilities.cleave.level && saved.cleaveReady,
+    ...(rememberedSlots && { rememberedSlots }),
+    exploitReady: level >= abilities.exploit.level && saved.exploitReady,
     familiarQuantity: saved.familiarQuantity === 25 ? 100 : saved.familiarQuantity ?? 1,
-    balanceVersion: 16,
+    balanceVersion: 21,
     tutorials: saved.tutorials ?? [],
     runEssence: BigInt(saved.runEssence ?? saved.essence ?? oldGold ?? 0),
     lifetime: { kills: saved.lifetime?.kills ?? 0, damage: BigInt(saved.lifetime?.damage ?? 0), taps: saved.lifetime?.taps ?? 0, prestiges: saved.lifetime?.prestiges ?? 0 },
     gear: saved.gear ?? { ...startGear(), highestDungeon: Math.max(saved.dungeonIndex + 1, Math.min(dungeons.length, saved.dungeonsCleared ?? 0)) },
     lastRewardedFloor: saved.lastRewardedFloor ?? (saved.dungeonIndex * 10 + Number(saved.floorId) - Number(hp > 0n)),
-    pendingPrestige: saved.pendingPrestige ?? 0,
-    prestigeUnlocked: saved.prestigeUnlocked ?? ((saved.dungeonsCleared ?? saved.dungeonIndex) >= prestigeBalance.requiredDungeons || (saved.prestigeBonus ?? 0) > 0),
+    pendingPrestige: exactEchoes(BigInt(saved.pendingPrestige ?? 0)),
+    prestigeUnlocked: saved.prestigeUnlocked ?? false,
     aether: saved.aether ?? 0,
     wisps: {
       ...(saved.wisps?.attributes && { attributes: saved.wisps.attributes }),
@@ -901,12 +1004,12 @@ export function migrateCampaign(saved: SavedProgress): Progress {
     xp,
     essence: BigInt(saved.essence ?? oldGold ?? 0),
     familiars: familiarProgress,
-    prestigeBonus: saved.prestigeBonus ?? 0,
+    prestigeBonus: exactEchoes(BigInt(saved.prestigeBonus ?? 0)),
     dungeonsCleared: saved.dungeonsCleared ?? (saved.dungeonIndex + Number(!hp)),
     attributes: { damage, critical, haste: haste ?? speed ?? 0, autoRage: saved.attributes.recovery ?? autoRage ?? 0, maxRage: saved.attributes.capacity ?? maxRage, familiarDamage, abilityPower: saved.attributes.abilityPower ?? 0 },
     rage: saved.rage,
     hasTappedToAttack: saved.hasTappedToAttack ?? false,
-    focusUntil: saved.focusUntil ?? 0,
+    enrageUntil: saved.enrageUntil ?? 0,
     keenEdgeUntil: saved.keenEdgeUntil ?? 0,
     bleeds: (saved.bleeds ?? (bleed ? [bleed] : [])).map(effect => ({ ...effect, damage: BigInt(effect.damage) })),
     autoCastBySlot,
@@ -929,11 +1032,10 @@ export function migrateCampaign(saved: SavedProgress): Progress {
     const dust = gear.dust ?? 0;
     colors.forEach((color, i) => { runes[color] = Math.floor(dust / 5) + Number(i < dust % 5); });
     const equipped = Object.fromEntries(slots.filter(s => itemById.has(gear.equipped[s] ?? '')).map(s => [s, gear.equipped[s]]));
-    const originalTier = saved.gear?.prestigeLevel ?? (saved.balanceVersion === 14 ? Math.floor((Math.sqrt(1 + 0.8 * (saved.prestigeBonus ?? 0)) - 1) / 2) : 0);
-    progress.prestigeBonus = Math.max(progress.prestigeBonus, originalTier >= 5 ? prestigeThreshold(3) : originalTier >= 2 ? 100 : originalTier >= 1 ? 10 : 0);
-    progress.gear = { ...gear, equipped, dust: 0, runes, sequence: 0, firstGuardian: gear.highestDungeon > 1 || Number(progress.floorId) > 1 || Object.keys(gear.owned).length > 0, prestigeLevel: prestigeLevel(progress.prestigeBonus) };
+    const originalTier = saved.gear?.prestigeLevel ?? (saved.balanceVersion === 14 ? Math.floor((Math.sqrt(1 + 0.8 * Number(saved.prestigeBonus ?? 0)) - 1) / 2) : 0);
+    progress.gear = { ...gear, retainedLevel: originalTier, equipped, dust: 0, runes, sequence: 0, firstGuardian: gear.highestDungeon > 1 || Number(progress.floorId) > 1 || Object.keys(gear.owned).length > 0, prestigeLevel: prestigeLevel(progress.prestigeBonus) };
     progress.tutorials = progress.gear.firstGuardian ? ['equipment', 'craft', 'salvage'] : [];
-    if (levelProgress(xp).level >= 10 && Object.keys(autoCastBySlot).length) progress.tutorials.push('autoCast');
+    if (levelProgress(xp).level >= autoCastLevel && Object.keys(autoCastBySlot).length) progress.tutorials.push('autoCast');
     progress.prestigeUnlocked = !!saved.prestigeUnlocked || progress.prestigeBonus > 0 || progress.dungeonsCleared >= 2 || gear.highestDungeon >= 3 || progress.lifetime.prestiges > 0;
     let spent = 0n;
     for (let rank = 0; rank < progress.weaponUpgrades; rank++) spent += upgradeCost({ ...progress, weaponUpgrades: rank });
@@ -951,22 +1053,35 @@ export function migrateCampaign(saved: SavedProgress): Progress {
       spent += total;
     }
     progress.runEssence = progress.lifetime.prestiges === 0 && progress.lifetime.damage >= progress.essence && progress.lifetime.damage > 0n ? progress.lifetime.damage : progress.essence + spent;
-    progress.pendingPrestige = echoesFor(progress.runEssence);
   }
-  if ((saved.balanceVersion ?? 0) < 16 && progress.gear.prestigeLevel === 2)
-    progress.gear = { ...progress.gear, legacyRing: true };
-  if ((saved.balanceVersion ?? 0) < 16)
-    progress.gear = { ...progress.gear, prestigeLevel: Math.max(progress.gear.prestigeLevel, prestigeLevel(progress.prestigeBonus)) };
+  if ((saved.balanceVersion ?? 0) < 18) {
+    const oldLevel = progress.gear.retainedLevel ?? saved.gear?.prestigeLevel ?? 0;
+    const spent = Object.values(progress.talents ?? {}).reduce((sum, rank) => sum + rank, 0);
+    progress.gear = {
+      ...progress.gear, prestigeLevel: prestigeLevel(progress.prestigeBonus),
+      retainedLevel: Math.max(oldLevel, spent),
+      legacyRing: progress.gear.legacyRing || ((saved.balanceVersion ?? 0) < 16 && oldLevel === 2),
+    };
+    progress.prestigeUnlocked ||= progress.prestigeBonus > 0 || progress.dungeonsCleared >= 2 || progress.lifetime.prestiges > 0;
+    Object.assign(progress, runEarnings(progress, progress.runEssence));
+  }
+
+  if ((saved.balanceVersion ?? 0) < 21) {
+    const { uncommon, rare, epic } = { ...emptyFragments(), ...progress.gear.fragments };
+    progress.gear = { ...progress.gear, fragments: { uncommon, rare, epic } };
+  }
+  if ((saved.balanceVersion ?? 0) < 19) {
+    const spent = Object.values(progress.attributes).reduce((sum, rank) => sum + rank, 0);
+    if (spent > earnedPoints(progress.xp)) progress.attributes = { ...emptyStats };
+  }
   progress.rage = Math.min(progress.rage, combatRageCapacity(progress, progress.offlineSince ?? progress.combatSavedAt ?? Date.now()));
   if ((saved.balanceVersion ?? 0) >= 11) {
     if ((saved.balanceVersion ?? 0) < 14 && hp) progress.hp *= difficultyFactor(progress.dungeonIndex, currentEncounter(progress).enemy.kind);
-    if (saved.balanceVersion === 15 && progress.hp) {
+    if ((saved.balanceVersion ?? 0) < 17 && progress.hp) {
       const enemy = currentEncounter(progress).enemy;
-      progress.hp = roundRatio(progress.hp * enemy.hp, enemy.version15Hp) || 1n;
-    }
-    if ((saved.balanceVersion ?? 0) < 15 && progress.hp) {
-      const enemy = currentEncounter(progress).enemy;
-      progress.hp = roundRatio(progress.hp * enemy.hp, enemy.previousHp) || 1n;
+      const oldMax = saved.balanceVersion === 16 ? enemy.version16Hp
+        : saved.balanceVersion === 15 ? enemy.version15Hp : enemy.previousHp;
+      progress.hp = progress.hp >= oldMax ? enemy.hp : roundRatio(progress.hp * enemy.hp, oldMax) || 1n;
     }
     return progress;
   }
@@ -985,16 +1100,16 @@ export function migrateCampaign(saved: SavedProgress): Progress {
   if (!progress.hp) return progress;
 
   const { encounterIndex, enemy } = currentEncounter(progress);
-  const oldHp = Number(saved.hp);
+
   if (saved.balanceVersion === 10) {
     progress.hp = hp * difficultyFactor(progress.dungeonIndex, enemy.kind);
   } else if (saved.balanceVersion === 9) {
     const adjustment = enemy.kind === 'boss' ? enemyHealthBalance.bossHpAdjustment
       : enemy.kind === 'guardian' ? enemyHealthBalance.guardianHpAdjustment : 1;
-    progress.hp = BigInt(Math.max(1, Math.round(oldHp * adjustment))) * difficultyFactor(progress.dungeonIndex, enemy.kind);
+    progress.hp = hp * BigInt(adjustment) * difficultyFactor(progress.dungeonIndex, enemy.kind);
   } else {
     const priorMax = previousEncounterHp(saved.dungeonIndex, previousFloor, encounterIndex, saved.balanceVersion as 2 | 3 | 4 | 5 | 6 | 7 | 8 | undefined);
-    progress.hp = BigInt(Math.max(1, Math.round(oldHp / priorMax * Number(enemy.hp))));
+    progress.hp = roundRatio(hp * enemy.hp, BigInt(Math.round(priorMax))) || 1n;
   }
   if (saved.balanceVersion === 9 || saved.balanceVersion === 10) progress.hp = roundRatio(progress.hp * enemy.hp, enemy.previousHp) || 1n;
   if (progress.hp > enemy.hp) progress.hp = enemy.hp;
@@ -1013,7 +1128,7 @@ export function strike(progress: Progress, damage: bigint, offline = false, now 
   const runEssence = progress.runEssence + earned;
   const essence = progress.essence + earned;
   const lifetime = { ...progress.lifetime, damage: progress.lifetime.damage + damageDealt };
-  if (hp) return { progress: { ...progress, hp, essence, runEssence, pendingPrestige: echoesFor(runEssence), lifetime }, defeated: null, damageDealt };
+  if (hp) return { progress: { ...progress, hp, essence, ...runEarnings(progress, runEssence), lifetime }, defeated: null, damageDealt };
 
   const { dungeon, floor, floorIndex, encounterIndex, enemy } = currentEncounter(progress);
   const sameFloor = floor.encounters[encounterIndex + 1];
@@ -1034,13 +1149,11 @@ export function strike(progress: Progress, damage: bigint, offline = false, now 
       offlineFloorCleared: offline && !nextEnemy,
       xp,
       abilitySlots,
-      essence, runEssence,
+      essence, ...runEarnings(progress, runEssence),
       dungeonsCleared: cleared,
       gear: collect(progress.dungeonIndex === 0 && floorIndex === 0 && enemy.kind === 'guardian' ? { ...progress.gear, firstGuardian: true } : progress.gear, loot),
       lifetime: { ...lifetime, kills: lifetime.kills + 1 },
       lastRewardedFloor: newElite ? floorNumber : progress.lastRewardedFloor,
-      pendingPrestige: echoesFor(runEssence),
-      prestigeUnlocked: progress.prestigeUnlocked || cleared >= prestigeBalance.requiredDungeons,
       bleeds: [],
       sunder: null,
     },

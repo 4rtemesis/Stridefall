@@ -17,7 +17,7 @@ function equipSet(progress, set) {
 
 function atBoss(stats = {}) {
   return { ...startCampaign(), floorId: '10', encounterId: '10', hp: 100_000n, xp: 1_000_000,
-    abilitySlots: ['crush', 'rupture', 'rageSurge', 'focus', 'keenEdge'], weaponUpgrades: 4, rage: 100, ...stats };
+    abilitySlots: ['crush', 'rupture', 'rageSurge', 'enrage', 'keenEdge'], weaponUpgrades: 4, rage: 100, ...stats };
 }
 const noCrit = () => 0.99;
 const crit = () => 0;
@@ -48,7 +48,7 @@ test('recipes spend colored dust once and favourites and equipped items survive 
  assert.equal(changeGear(gear,'salvage',id),gear);
  gear=changeGear(changeGear(gear,'unequip',id),'lock',id);
  assert.equal(changeGear(gear,'salvage',id),gear);
- assert.equal(changeGear(changeGear(gear,'lock',id),'salvage',id).scraps,6);
+ assert.equal(changeGear(changeGear(gear,'lock',id),'salvage',id).scraps,8);
 });
 
 test('each four-piece activates both bonuses, a removed piece deactivates it, and mixed two-piece sets stack', () => {
@@ -56,23 +56,23 @@ test('each four-piece activates both bonuses, a removed piece deactivates it, an
     const progress = equipSet(startCampaign(), set);
     const full = equippedBonuses(progress.gear);
     assert.equal(full.active, set);
-    assert.equal(full.stats[a], a === bonus ? 21 : 16);
-    assert.equal(full.stats[b], b === bonus ? 21 : 16);
+    assert.equal(full.stats[a], a === bonus ? 42 : 37);
+    assert.equal(full.stats[b], b === bonus ? 42 : 37);
     const reduced = equippedBonuses(changeGear(progress.gear, 'unequip', progress.gear.equipped.boots));
     assert.equal(reduced.active, undefined);
-    assert.equal(reduced.stats[bonus], 19);
+    assert.equal(reduced.stats[bonus], 37);
   }
   let p = equipSet(startCampaign(), 'stormbringer');
   for (const item of items.filter(item => item.set === 'assassin' && ['boots', 'helmet'].includes(item.slot)))
     p = { ...p, gear: changeGear(collect(p.gear, { id: item.id, scraps: 0 }), 'equip', item.id) };
   const bonuses = equippedBonuses(p.gear);
   assert.equal(bonuses.active, undefined);
-  assert.equal(bonuses.stats.critical, 9);
-  assert.equal(bonuses.stats.haste, 17);
+  assert.equal(bonuses.stats.critical, 17);
+  assert.equal(bonuses.stats.haste, 30);
 });
 
 test('crafting filters ownership and unlocked rarities, and guaranteed duplicate boss drops stack', () => {
-  let gear = { ...startGear(), scraps: 50_000 };
+  let gear = { ...startGear(), scraps: 50_000, fragments: {uncommon:4,rare:4,epic:4} };
   const first = rollLoot(gear, 'boss', () => 0);
   assert.ok(first.id.startsWith('common/'));
   gear = collect(gear, first);
@@ -99,13 +99,13 @@ test('Mastery grants 10% per point to damage, bleeds and support effects', () =>
   assert.equal(resolveAttack(p, 'crush', 0, 0, noCrit).damage, 240n);
   const rupture = resolveAttack(p, 'rupture', 0, 0, noCrit);
   assert.equal(rupture.damage, 96n);
-  assert.equal(rupture.progress.bleeds[0].damage, 72n);
+  assert.equal(rupture.progress.bleeds[0].damage, 48n);
   const empty = { ...p, rage: 0 };
   const surge = resolveAttack(empty, 'rageSurge', 0, 0, noCrit).progress;
   assert.equal(resolveAttack(surge, 'rageTick', 0, 1000, noCrit).progress.rage, 15);
-  const focus = resolveAttack(p, 'focus', 0, 0, noCrit).progress;
-  assert.equal(attackDamage(focus, 1000), 40n);
-  assert.equal(resolveAttack(focus, 'ultimate', 1000, 1000, noCrit).damage, 40_000n);
+  const enrage = resolveAttack(p, 'enrage', 0, 0, noCrit).progress;
+  assert.equal(attackDamage(enrage, 1000), 40n);
+  assert.equal(resolveAttack(enrage, 'ultimate', 1000, 1000, noCrit).damage, 400_000n);
 });
 
 test('bloodreaver pays rage before generating it, and stormbringer iterates genuine chains', () => {
@@ -166,7 +166,7 @@ test('attribute catches extend the duration and expire across saved offline comb
   const result = simulateOffline(boosted, 595000, 607000, noCrit);
   assert.equal(result.progress.rage, 100);
   // 4 boosted autos, 3 normal autos, 2 boosted and 4 normal rat hits.
-  assert.equal(result.progress.essence, (4n * 24n + 3n * 16n + 2n * 3n + 4n * 2n) / 10n);
+  assert.equal(result.progress.essence, (4n * 24n + 3n * 16n + 2n * 3n + 4n * 2n));
 });
 
 test('wisp probabilities, XP level-up and Aether amounts follow their configured boundaries', async () => {
@@ -182,7 +182,7 @@ test('wisp probabilities, XP level-up and Aether amounts follow their configured
   const required = levelProgress(0).required;
   const next = catchWisp({ ...p, xp: required - 1 }, 'xp', 0);
   assert.equal(next.xp, required - 1 + Math.round(required / 10));
-  assert.equal(pendingPoints(next), 1);
+  assert.equal(pendingPoints(next), 0);
   assert.equal(next.abilitySlots[0], 'crush');
   for (const [roll, expected] of [[0, 1], [0.5, 2], [0.99, 3]]) {
     assert.equal(catchWisp(p, 'aether', 0, () => roll).aether, expected);
@@ -222,7 +222,7 @@ test('offline Beastmaster saves equipment and guardian prestige while advancing 
   assert.equal(resolveAttack(p, 'auto', 0, 31_000, noCrit).damage, before * 2n);
   const { progress, summary } = simulateOffline(p, 31_000, 99_000, () => 0);
   assert.ok(summary.equipment >= summary.floors);
-  assert.equal(summary.prestige, 0);
+  assert.equal(summary.prestige, progress.pendingPrestige);
   assert.equal(summary.floorCleared, true);
   assert.ok(Number(progress.floorId) > 1);
   assert.ok(progress.hp > 0n);
@@ -235,7 +235,7 @@ const move = (progress, action, roll = noCrit) => resolveAttack(progress, action
 
 test('attack sets handle rage, crit multipliers, familiar commands and streak resets', () => {
   const destroyer = equipSet(atBoss(), 'destroyer');
-  assert.equal(move(destroyer, 'normal').damage, 99n);
+  assert.equal(move(destroyer, 'normal').damage, 166n);
   assert.equal(move(destroyer, 'crush').damage, move(withoutSet(destroyer), 'crush').damage);
   const assassin = equipSet(atBoss(), 'assassin');
   assert.equal(move(assassin, 'normal', crit).damage, 15n * move(assassin, 'normal', noCrit).damage);
@@ -266,21 +266,21 @@ test('ability and familiar sets retain distinct triggers and apply each damage m
   const juggernaut = equipSet(atBoss({ rage: 40 }), 'juggernaut');
   assert.equal(move(juggernaut, 'crush').damage, 176n);
   assert.equal(move(juggernaut, 'crush').progress.rage, 21);
-  const chrono = equipSet(atBoss({ cooldowns: { focus: 5000 } }), 'chronomancer');
-  assert.equal(move(chrono, 'auto').progress.cooldowns.focus, 4500);
+  const chrono = equipSet(atBoss({ cooldowns: { enrage: 5000 } }), 'chronomancer');
+  assert.equal(move(chrono, 'auto').progress.cooldowns.enrage, 4500);
   const channeler = equipSet(atBoss(), 'channeler');
-  assert.equal(move(channeler, 'crush').damage, 832n);
-  assert.equal(move({ ...channeler, rage: 99 }, 'crush').damage, 416n);
+  assert.equal(move(channeler, 'crush').damage, 1504n);
+  assert.equal(move({ ...channeler, rage: 99 }, 'crush').damage, 752n);
   const executioner = equipSet(atBoss(), 'executioner');
-  assert.equal(move(executioner, 'crush', () => 0.3).critical, true);
-  assert.equal(move(withoutSet(executioner), 'crush', () => 0.3).critical, false);
+  assert.equal(move(executioner, 'crush', () => 0.5).critical, true);
+  assert.equal(move(withoutSet(executioner), 'crush', () => 0.5).critical, false);
   const spellweaver = equipSet(atBoss(), 'spellweaver');
   const rolls = [0, 0.99];
-  assert.equal(move(spellweaver, 'crush', () => rolls.shift() ?? 1).damage, 5456n);
+  assert.equal(move(spellweaver, 'crush', () => rolls.shift() ?? 1).damage, 9152n);
   const start = atBoss({ rage: 0, familiars: { rat: { level: 1, enhancements: [] } } });
   const attack = { familiarHits: { rat: 1 } };
   const soulbinder = equipSet(start, 'soulbinder');
-  assert.equal(move(soulbinder, attack).progress.rage, 0.9);
+  assert.ok(Math.abs(move(soulbinder, attack).progress.rage - 1.95) < 1e-9);
   const summoner = equipSet({ ...start, rage: 100 }, 'summoner');
   assert.ok(move(summoner, attack).damage > move(withoutSet(summoner), attack).damage);
   const wildstalker = equipSet(start, 'wildstalker');
@@ -305,21 +305,21 @@ test('a version 11 save retains run investment and historic prestige without min
 
 test('ability tooltips report boosted coefficients and highlight only modified values', () => {
   const progress = startCampaign();
-  assert.ok(abilityDescription(progress, 'cleave').includes('\u00d7 tap damage.'));
-  const base = abilityDescription(progress, 'cleave').filter(part => typeof part !== 'string');
+  assert.ok(abilityDescription(progress, 'exploit').includes('\u00d7 tap damage.'));
+  const base = abilityDescription(progress, 'exploit').filter(part => typeof part !== 'string');
   assert.deepEqual(base, [{ value: 8, modified: false }]);
   const boosted = { ...progress, attributes: { ...progress.attributes, abilityPower: 3 } };
-  const values = abilityDescription(boosted, 'cleave').filter(part => typeof part !== 'string');
+  const values = abilityDescription(boosted, 'exploit').filter(part => typeof part !== 'string');
   assert.deepEqual(values, [{ value: 8 * 1.3, modified: true }]);
 });
 
 test('crafting charges the selected slot and rarity price and applies the slot stat budget', () => {
-  for (const [slot,base,common] of [['boots',20,1],['helmet',30,1],['legguards',40,2],['chestguard',50,3]]) {
+  for (const [slot,base,common] of [['boots',20,2],['helmet',30,3],['legguards',40,4],['chestguard',50,6]]) {
     for (const [rarity,roll,budget] of [['common',0.1,common],['uncommon',0.7,common*1.8],['rare',0.94,common*3.06],['epic',0.99,common*4.896]]) {
       const target={slot,rarity};
       const cost=base * {common:1,uncommon:3,rare:8,epic:20}[rarity];
       assert.equal(craftCost(target),cost);
-      const gear={...startGear(),highestDungeon:20,scraps:cost-1};
+      const gear={...startGear(),highestDungeon:20,scraps:cost-1,fragments:{[rarity]:4}};
       assert.equal(craft(gear,target).gear,gear);
       const crafted=craft({...gear,scraps:cost},target,()=>roll);
       const item=items.find(i=>i.id===crafted.id);
@@ -336,21 +336,18 @@ test('crafting charges the selected slot and rarity price and applies the slot s
   }
 });
 
-test('crafting unlocks exact tiers and preserves Epic set targeting', () => {
-  for (const [rarity, threshold] of [['uncommon',5],['rare',10],['epic',20]]) {
-    const gear = {...startGear(),highestDungeon:threshold-1,scraps:1000};
+test('crafting unlocks exact tiers and ignores obsolete Epic set targeting', () => {
+  for (const [rarity, threshold] of [['uncommon',4],['rare',7],['epic',11]]) {
+    const gear = {...startGear(),highestDungeon:threshold-1,scraps:1000,fragments:{[rarity]:4}};
     const target = {slot:'chestguard',rarity};
     assert.equal(craft(gear,target).gear, gear);
     assert.equal(canCraft(gear,target), false);
     const unlocked = {...gear,highestDungeon:threshold};
     assert.ok(craft(unlocked,target).id.startsWith(rarity + '/chestguard/'));
     assert.ok(craft(unlocked,{...target,rarity:'common'}).id.startsWith('common/'));
-    const specific = craft(unlocked,{...target,set:'assassin'});
-    if (rarity === 'epic') {
-      assert.equal(specific.id,'epic/chestguard/assassin');
-      assert.equal(specific.gear.scraps,0);
-      assert.equal(canCraft(specific.gear,{...target,set:'assassin'}), false);
-    } else assert.equal(specific.gear, unlocked);
+    const specific = craft(unlocked,{...target,set:'assassin'},()=>0);
+    assert.equal(specific.id,craft(unlocked,target,()=>0).id);
+    assert.notEqual(specific.id,'epic/chestguard/assassin');
   }
 });
 
@@ -380,7 +377,7 @@ test('familiar DPS matches combat hits, speed and inherited crits on the current
   assert.equal(familiarCombatStats(startCampaign(), now).total, 0);
 });
 
-test('offline passive damage carries exact tenths for every enemy type and across saves', () => {
+test('offline passive damage matches full foreground hits for every enemy type and across saves', () => {
   for (const [floorId, encounterId] of [['1','1'], ['1','10'], ['10','10']]) {
     const p = { ...startCampaign(), floorId, encounterId, hp: 5000n,
       familiars: { rat: { level: 1, enhancements: [] } } };
@@ -389,7 +386,7 @@ test('offline passive damage carries exact tenths for every enemy type and acros
     let next = p;
     for (let i = 1; i <= 10; i++) {
       next = simulateOffline(migrateCampaign(JSON.parse(serializeCampaign(next))), (i-1)*2000, i*2000, noCrit).progress;
-      assert.equal((p.hp - next.hp) * 100n + BigInt(next.offlineDamageRemainder), BigInt(i) * hits * 10n);
+      assert.equal(p.hp - next.hp, BigInt(i) * hits);
     }
   }
 });
@@ -399,11 +396,12 @@ test('one offline dungeon settles all ten elite drops and waits at the final bos
   const { progress, summary } = simulateOffline(p, 0, 86400000, () => 0.5);
   assert.equal(summary.enemies, 100);
   assert.equal(summary.floors, 10);
-  assert.equal(summary.equipment, 10);
+  assert.equal(summary.equipment, 1);
+  assert.deepEqual(summary.fragments,{uncommon:0,rare:0,epic:0});
   assert.equal(summary.xp, dungeons[0].floors.flatMap(f => f.encounters).reduce((n,e) => n+e.xp,0));
   assert.equal(progress.dungeonIndex, 0);
   assert.equal(progress.hp, 0n);
-  assert.equal(Object.values(progress.gear.owned).reduce((n,item) => n+(item.copies ?? 1),0),10);
+  assert.equal(Object.values(progress.gear.owned).reduce((n,item) => n+(item.copies ?? 1),0),1);
   assert.equal(simulateOffline(progress,86400000,172800000).summary,null);
 });
 
@@ -411,11 +409,11 @@ test('every craftable item salvages for less than its slot costs', () => {
   for (const item of items) assert.ok(craftCost({ slot: item.slot, rarity: item.rarity }) - salvageYield(item) >= 5, item.id);
 });
 
-test('guaranteed drops follow local dungeon unlocks even after rebirth', () => {
+test('elite drops follow local dungeon unlocks even after rebirth', () => {
   const gear = { ...startGear(), highestDungeon: 20 };
-  for (const [dungeon, highest] of [[1,'common'],[3,'common'],[4,'common'],[5,'uncommon'],[9,'uncommon'],[10,'rare'],[19,'rare'],[20,'epic'],[75,'epic']]) {
+  for (const [dungeon, highest] of [[1,'common'],[2,'common'],[3,'uncommon'],[5,'uncommon'],[6,'rare'],[9,'rare'],[10,'epic'],[75,'epic']]) {
     for (const kind of ['guardian','boss']) {
-      assert.equal(rollLoot(gear,kind,()=>0.999,dungeon).id.split('/')[0],highest);
+      assert.equal(rollLoot(gear,kind,()=>0.499,dungeon).id.split('/')[0],highest);
       assert.equal(rollLoot(gear,kind,()=>0,dungeon).id.split('/')[0],highest);
     }
   }
@@ -423,10 +421,10 @@ test('guaranteed drops follow local dungeon unlocks even after rebirth', () => {
 
 test('armor salvage increases with slot cost and scrap wisps follow the highest unlocked rarity', () => {
   for (const [rarity, highestDungeon, expected, low, high] of [
-    ['common', 1, [2, 3, 4, 5], 2, 6],
-    ['uncommon', 5, [6, 8, 10, 12], 8, 15],
-    ['rare', 10, [15, 20, 25, 30], 18, 36],
-    ['epic', 20, [30, 45, 60, 75], 36, 72],
+    ['common', 1, [3, 5, 6, 8], 2, 6],
+    ['uncommon', 5, [9, 12, 15, 18], 8, 15],
+    ['rare', 10, [23, 30, 38, 45], 18, 36],
+    ['epic', 20, [45, 68, 90, 113], 36, 72],
   ]) {
     const yields = ['boots','helmet','legguards','chestguard'].map(slot =>
       salvageYield(items.find(item => item.rarity === rarity && item.slot === slot)));
@@ -437,18 +435,18 @@ test('armor salvage increases with slot cost and scrap wisps follow the highest 
     const p = { ...startCampaign(), gear: { ...startGear(), scraps: 37, highestDungeon } };
     const rolls = Array.from({ length: high - low + 1 }, (_, i) =>
       catchWisp(p, 'scrap', 0, () => (i + 0.5) / (high - low + 1)).gear.scraps - 37);
-    assert.deepEqual(rolls, Array.from({ length: high - low + 1 }, (_, i) => low + i));
+    assert.deepEqual(rolls, Array.from({ length: high - low + 1 }, (_, i) => Math.round(1.5*(low+i))));
   }
 });
 
-test('specialized Epic gear and a wisp exceed 75 Precision and rare item IDs survive the display reorder', () => {
+test('specialized Epic gear and a wisp exceed 100 Precision and rare item IDs survive the display reorder', () => {
   const p = equipSet(startCampaign(), 'assassin');
   p.attributes.critical = 50;
   const { gear } = p;
   const owned = Object.fromEntries(Object.entries(gear.owned).map(([id, state]) => [id, { ...state, variation: -1 }]));
   const specialized = { ...p, gear: { ...gear, owned } };
-  assert.equal(effectiveAttributes(specialized, 0).critical, 75);
-  assert.equal(effectiveAttributes(catchWisp(specialized, 'attributes', 0), 1).critical, 80);
+  assert.equal(effectiveAttributes(specialized, 0).critical, 96);
+  assert.equal(effectiveAttributes(catchWisp(specialized, 'attributes', 0), 1).critical, 101);
   const id = 'rare/helmet/autoRage-familiarDamage';
   const item = items.find(entry => entry.id === id);
   assert.deepEqual(itemStats(item, 0).map(([stat]) => stat), ['familiarDamage', 'autoRage']);
@@ -461,14 +459,14 @@ test('specialized Epic gear and a wisp exceed 75 Precision and rare item IDs sur
 test('ordinary rolls allow scraps alone, tier-only equipment and auto-salvage on top of scraps', () => {
   const gear = { ...startGear(), highestDungeon: 20 };
   const random = (...values) => () => values.shift();
-  for (const [dungeon, rarity, low, high] of [[4,'common',1,2],[5,'uncommon',4,5],[10,'rare',9,12],[20,'epic',18,24]]) {
+  for (const [dungeon, rarity, low, high] of [[2,'common',2,3],[5,'uncommon',6,8],[9,'rare',14,18],[20,'epic',27,36]]) {
     for (const [roll, expected] of [[0,low],[0.999,high]]) {
       assert.deepEqual(rollLoot(gear,'ordinary',random(0,roll,0.8),dungeon), { scraps:expected });
-      assert.equal(rollLoot(gear,'guardian',()=>roll,dungeon).scraps, expected);
+      assert.equal(rollLoot(gear,'boss',()=>roll,dungeon).scraps, expected);
       const loot = rollLoot(gear,'ordinary',random(0,roll,0,roll),dungeon);
       assert.ok(loot.id.startsWith(rarity + '/'));
       const duplicate = rollLoot(collect(gear,loot),'ordinary',random(0,roll,0,roll),dungeon);
-      assert.deepEqual(duplicate,{scraps:expected + salvageYield(items.find(i=>i.id===loot.id)),duplicate:true});
+      assert.deepEqual(duplicate,{scraps:expected + salvageYield(items.find(i=>i.id===loot.id)),duplicate:true,...(rarity==='common'?{}:{fragments:{[rarity]:1}})});
     }
   }
 });
@@ -485,9 +483,9 @@ test('matching Rare pairs stack across motifs, survive saves and never grant Epi
   assert.equal(bonuses.stats.critical,base('critical')+1);
   assert.equal(bonuses.stats.haste,base('haste')+1);
   const broken = equippedBonuses(changeGear(p.gear,'unequip',ids[0]));
-  assert.equal(broken.stats.damage,3);
+  assert.equal(broken.stats.damage,6);
   const full = equippedBonuses(armorSlots.map(slot=>'rare/'+slot+'/damage').reduce(wear,startGear()));
-  assert.equal(full.stats.damage,3+3+6+9+2);
+  assert.equal(full.stats.damage,6+9+12+18+2);
   assert.equal(full.active,undefined);
 });
 
@@ -525,12 +523,12 @@ test('First Light ends at 80% HP even when offline attacks are batched', () => {
   const gear = changeGear(collect(startGear(1),{id,scraps:0}),'equip',id);
   const enemy = campaignDungeon(1).floors[0].encounters[0];
   const initial = {...startCampaign(),gear,dungeonIndex:1,hp:enemy.hp,weaponUpgrades:6};
-  // 50 opening swings at 8 damage reach 80%, followed by 30 at 6.4.
+  // 26 opening swings at 80 damage cross 80%, followed by 54 at 64.
   const swings = 80;
   const batch = simulateOffline(initial,0,swings*2000,noCrit).progress;
   let single = initial;
   for (let i=0;i<swings;i++) single = simulateOffline(single,i*2000,(i+1)*2000,noCrit).progress;
-  assert.equal(batch.hp,enemy.hp-592n);
+  assert.equal(batch.hp,enemy.hp-5536n);
   assert.equal(batch.hp,single.hp);
   assert.equal(batch.essence,single.essence);
 });

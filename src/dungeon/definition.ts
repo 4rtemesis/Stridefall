@@ -7,6 +7,7 @@ export type Encounter = {
   hp: bigint;
   previousHp: bigint;
   version15Hp: bigint;
+  version16Hp: bigint;
   xp: number;
   baselineXp: number;
 };
@@ -230,7 +231,7 @@ function healthPercent(dungeon: number, floor: number, kind: Encounter['kind']) 
 
 // Spread the old late-game Essence budget across sixteen dungeons. Keep integer HP
 // even when the campaign continues beyond the named regions.
-function extendedHealth(index: number, floor: number, wave: number) {
+function version16Health(index: number, floor: number, wave: number) {
   const depth = BigInt(index - 4);
   const base = 120_000_000n * 356n ** depth / 100n ** depth;
   const elite = wave === 9 ? floor === 9 ? 200n : 36n : 1n;
@@ -245,7 +246,15 @@ export function historicalXp(index:number, floor:number, wave:number) {
   return raw>=100?Math.round(raw/5)*5:Math.round(raw);
 }
 
+// Zero-based indices. Each value is the exact HP on the first floor, before doubling.
+const waveHealth = [10n, 11n, 12n, 13n, 15n, 18n, 23n, 31n, 44n, 200n];
+export function encounterHealth(dungeon: number, floor: number, wave: number) {
+  const base = floor === 9 && wave === 9 ? 400n : waveHealth[wave];
+  return base << BigInt(10 * dungeon + floor);
+}
+
 export function buildCampaign(definitions: readonly (readonly [string, string, readonly string[], string])[]): Dungeon[] {
+  // Historical tables supply migration denominators only.
   let previousRegularHp: bigint | undefined;
   return definitions.map(([id, name, enemies, boss], dungeonIndex) => {
     const firstHp = previousRegularHp === undefined ? 10n : previousRegularHp * BigInt(enemyHealthBalance.dungeonTransition);
@@ -260,10 +269,11 @@ export function buildCampaign(definitions: readonly (readonly [string, string, r
     const dungeon = {
       id,
       name,
-      floors: health.map((waves, floorIndex) => {
-        const finalFloor = floorIndex === health.length - 1;
-        const encounters = waves.map((hp, waveIndex): Encounter => {
-          const guardian = waveIndex === waves.length - 1;
+      floors: Array.from({length: 10}, (_, floorIndex) => {
+        const finalFloor = floorIndex === 9;
+        const encounters = waveHealth.map((_, waveIndex): Encounter => {
+          const hp = health[floorIndex][waveIndex];
+          const guardian = waveIndex === 9;
           const finalBoss = guardian && finalFloor;
           const baseXp = guardian ? eliteXp[floorIndex]
             : normalXp[floorIndex] + (floorIndex > 0 ? Math.floor(waveIndex * normalXp[floorIndex] / 30) : 0);
@@ -274,13 +284,13 @@ export function buildCampaign(definitions: readonly (readonly [string, string, r
           const previousHp = difficultyFactor(dungeonIndex, kind) * hp * BigInt(guardian ? enemyHealthBalance.eliteMultiplier * (finalBoss ? enemyHealthBalance.bossHpAdjustment : enemyHealthBalance.guardianHpAdjustment) : 1);
           const scale = healthPercent(dungeonIndex, floorIndex, kind);
           const version15Hp = (previousHp * BigInt(scale) + 50n) / 100n;
-          const health = dungeonIndex < 4 ? version15Hp : extendedHealth(dungeonIndex, floorIndex, waveIndex);
+          const version16Hp = dungeonIndex < 4 ? version15Hp : version16Health(dungeonIndex, floorIndex, waveIndex);
           return {
             id: String(waveIndex + 1),
             name: guardian
               ? finalFloor ? boss : `Alpha ${enemies[(floorIndex * 2) % enemies.length]}`
               : enemies[(floorIndex * 2 + waveIndex) % enemies.length],
-            kind, previousHp, version15Hp, hp: health,
+            kind, previousHp, version15Hp, version16Hp, hp: encounterHealth(dungeonIndex, floorIndex, waveIndex),
             xp: xpReward,
             baselineXp: xpReward,
           };

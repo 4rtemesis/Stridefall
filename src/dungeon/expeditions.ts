@@ -1,3 +1,5 @@
+import { runEarnings } from './echoes.ts';
+import { accessLevel, scrapReward } from './balance.ts';
 import type { FamiliarId } from './familiars.ts';
 import type { Progress } from './progression.ts';
 import { colors, type Color } from './runes.ts';
@@ -196,7 +198,7 @@ export function generate(
   };
 }
 export function refresh(p: Progress, now: number, random = Math.random): Progress {
-  if (p.gear.prestigeLevel < expeditionLevel) return p;
+  if (accessLevel(p.gear) < expeditionLevel) return p;
   const old = p.expeditions ?? newBoard();
   const board = { ...old, offers: old.offers.filter((m) => m.deadline > now) };
   for (let slot = 0; slot < rules.slots; slot++) {
@@ -226,7 +228,7 @@ export function dispatch(
   if (
     !b ||
     !m ||
-    p.gear.prestigeLevel < expeditionLevel ||
+    accessLevel(p.gear) < expeditionLevel ||
     now >= m.deadline ||
     !team.length ||
     team.length > rules.teamLimit ||
@@ -268,7 +270,7 @@ export function allocate(p: Progress, id: FamiliarId, key: Trait): Progress {
   if (
     !b ||
     !t ||
-    p.gear.prestigeLevel < expeditionLevel ||
+    accessLevel(p.gear) < expeditionLevel ||
     !traits.includes(key) ||
     unspent(t) <= 0 ||
     teamStats(b.roster, [id])[key] >= rules.cap
@@ -280,7 +282,7 @@ export function allocate(p: Progress, id: FamiliarId, key: Trait): Progress {
 export function claim(p: Progress, id: number, now: number, infusionPrice: bigint): Progress {
   const b = p.expeditions,
     job = b?.jobs.find((j) => j.id === id);
-  if (!b || !job || job.end > now || p.gear.prestigeLevel < expeditionLevel) return p;
+  if (!b || !job || job.end > now || accessLevel(p.gear) < expeditionLevel) return p;
   const roster = { ...b.roster };
   for (const f of job.team) roster[f] = award(roster[f], share(job, job.team.length, job.success));
   const next = { ...p, expeditions: { ...b, roster, jobs: b.jobs.filter((j) => j.id !== id) } };
@@ -292,7 +294,7 @@ export function claim(p: Progress, id: number, now: number, infusionPrice: bigin
       next.gear = { ...g, runes: { ...g.runes, [r.color]: g.runes[r.color] + r.amount } };
       break;
     case 'scraps':
-      next.gear = { ...g, scraps: g.scraps + r.amount };
+      next.gear = { ...g, scraps: g.scraps + scrapReward(r.amount) };
       break;
     case 'aether':
       next.aether += r.amount;
@@ -301,7 +303,7 @@ export function claim(p: Progress, id: number, now: number, infusionPrice: bigin
       const earned =
         (infusionPrice * BigInt(r.amount) * BigInt(100 + buffValue(p, 'prosperity', now))) / 10000n;
       next.essence += earned;
-      next.runEssence += earned;
+      Object.assign(next, runEarnings(next, next.runEssence + earned));
       break;
     }
     case 'buff':

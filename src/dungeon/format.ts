@@ -1,3 +1,5 @@
+import { roundInfusionCost } from './balance.ts';
+
 const suffixes = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
 const small = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
@@ -42,10 +44,9 @@ export function formatFamiliarCost(cost: bigint) {
 }
 
 export function formatShopCost(cost: bigint) {
-  let tier = 0;
-  while (cost >= 1000n && cost % 1000n === 0n) {
-    cost /= 1000n;
-    tier++;
-  }
-  return cost.toString() + (suffixes[tier] ?? 'e' + tier * 3);
+  const rounded = roundInfusionCost(cost);
+  const tier = Math.floor((rounded.toString().length - 1) / 3);
+  const unit = 1000n ** BigInt(tier);
+  const fraction = String(rounded % unit * 100n / unit).padStart(2, '0').replace(/0+$/, '');
+  return String(rounded / unit) + (fraction ? ',' + fraction : '') + (suffixes[tier] ?? 'e' + tier * 3);
 }

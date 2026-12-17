@@ -15,9 +15,6 @@ const recurringEnhancements = {
   dragon: ['Cinder Fang', 'Molten Scales', 'Ashen Roar'],
 };
 const enhancementFactor = (level: number) => level % 100 === 0 ? 10 : level % 50 === 0 ? 6 : 2;
-// Later familiars need a larger damage step to compete with exponential weapon damage.
-const dpsByTier = [1, 12, 140, 1900, 30_000, 6_000_000, 1_500_000_000, 45_000_000_000];
-
 export type FamiliarFamily = 'Beast' | 'Spirit' | 'Undead' | 'Nature' | 'Construct' | 'Elemental' | 'Demon' | 'Dragonkin';
 
 const roster = [
@@ -32,17 +29,13 @@ const roster = [
 ] as const satisfies readonly (readonly [string, string, FamiliarFamily, string, number, readonly string[]])[];
 
 export type FamiliarId = (typeof roster)[number][0];
-export type FamiliarState = { level: number; enhancements: number[] };
+export type FamiliarState = { level: number; enhancements: number[]; blade?: boolean };
 export type FamiliarProgress = Partial<Record<FamiliarId, FamiliarState>>;
 export type FamiliarHits = Partial<Record<FamiliarId, number>>;
 export type PurchaseQuantity = 1 | 10 | 100 | 'max';
 
-const latePrices: Partial<Record<FamiliarId, bigint>> = familiarEconomy.latePrices;
 export const familiars = roster.map(([id, name, family, glyph, interval, names], index) => {
-  const tierGrowth = familiarEconomy.tierCostGrowth;
-  const unlockCost = index === 0 ? familiarEconomy.ratUnlockCost
-    : latePrices[id] ?? familiarEconomy.secondTierUnlockCost * tierGrowth ** BigInt(index - 1);
-  const baseDps = dpsByTier[index];
+  const { unlockCost, baseDps } = familiarEconomy.base[id];
   let recurringRank = 0;
   // Each entry sums purchases from the unlock through that level.
   const totals = [0n];
@@ -57,6 +50,7 @@ export const familiars = roster.map(([id, name, family, glyph, interval, names],
     id, name, family, glyph, interval, baseDps, unlockCost: roundShopCost(unlockCost), index,
     baseDamage: baseDps * interval,
     totals,
+    bladeCost: roundShopCost(totals[familiarEconomy.bladeLevel]),
     enhancements: enhancementLevels.map(level => {
       let upgradeName: string = names[namedLevels.indexOf(level)];
       if (!upgradeName) {
@@ -78,7 +72,7 @@ export const bladeNames = {
   golem: 'Stone Blade', elemental: 'Flame Blade', demon: 'Infernal Blade', dragon: 'Dragon Blade',
 };
 export function bladeBonus(state?: FamiliarState) {
-  return state?.enhancements.includes(familiarEconomy.bladeLevel) ? state.level * familiarEconomy.bladePercentPerLevel : 0;
+  return state?.blade ? state.level * familiarEconomy.bladePercentPerLevel : 0;
 }
 export function weaponBonus(pets: FamiliarProgress) {
   return Object.values(pets).reduce((total, state) => total + bladeBonus(state), 0);

@@ -1,13 +1,14 @@
+import { accessLevel } from './balance.ts';
 import { allocate, claim, dispatch, refresh, type Trait } from './expeditions';
 import type { FamiliarId } from './familiars';
 import { canLearn, type Talent } from './talents';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { simulateOffline } from './offline';
-import { attributeIds, changeGear, craft, enchantingLevel, markGearSeen, salvageSelected, type SalvageSelection, type CraftTarget, type GearAction } from './equipment';
+import { addFragments, emptyFragments, attributeIds, changeGear, craft, enchantingLevel, markGearSeen, salvageSelected, type SalvageSelection, type CraftTarget, type GearAction } from './equipment';
 import { colors, emptyDust, newBoard, puzzleMove, puzzleMoves, stepsPerAttempt, type Color } from './runes';
 import type { Wisp } from './wisps';
 import { settleRuneCharge, runeWallet, readAvailableCharge, resetRunSteps, spendCharge, withLedgerTransaction } from '../steps/ledger';
-import { abilities, upgradeCost, echoesFor, activeSet, allocatePoint, respecAttributes, ascend, catchWisp, combatRageCapacity, assignAbilitySlot, beginNextRun, buyUpgrade, configureAutoCast, levelProgress, migrateCampaign, nextAutoCast, prestigeReward, resolveAttack, serializeCampaign, startCampaign, strike, type Ability, type Attack, type Attribute, type AutoCastMode, type Progress, type Upgrade } from './progression';
+import { abilities, upgradeCost, activeSet, allocatePoint, respecAttributes, ascend, catchWisp, combatRageCapacity, assignAbilitySlot, beginNextRun, buyUpgrade, configureAutoCast, levelProgress, migrateCampaign, nextAutoCast, prestigeReward, resolveAttack, serializeCampaign, startCampaign, strike, type Ability, type Attack, type Attribute, type AutoCastMode, type Progress, type Upgrade } from './progression';
 
 export function loadDungeon(provider: string, now = Date.now()) {
   return withLedgerTransaction(async (db) => {
@@ -22,7 +23,7 @@ export function loadDungeon(provider: string, now = Date.now()) {
     const { progress: simulated, summary } = simulateOffline(current, from, now);
     const { offlineSince: _offlineSince, ...active } = advanceClearedDungeon(simulated);
     const progress = refresh({ ...active, combatSavedAt: Math.max(now, from) }, now);
-    if (progress.gear.prestigeLevel >= enchantingLevel) await enableRunes(db, provider, now);
+    if (accessLevel(progress.gear) >= enchantingLevel) await enableRunes(db, provider, now);
     await save(db, provider, progress);
     return { progress, runeChargeUnits: await settleRuneCharge(db, provider, now, progress.rhythmSince), charge: await readAvailableCharge(db, provider), summary, away: from < now ? { from, to: now } : undefined };
   });
@@ -68,6 +69,7 @@ export function purchaseUpgrade(provider: string, expected: Progress, kind: Upgr
     const previous = kind === 'weapon' ? undefined : expected.familiars[kind.familiar];
     const sameOffer = kind === 'weapon'
       ? current.weaponUpgrades === expected.weaponUpgrades
+      : 'blade' in kind ? !actual?.blade && !previous?.blade && actual?.level === previous?.level
       : 'enhancement' in kind
         ? !actual?.enhancements.includes(kind.enhancement)
         : actual?.level === previous?.level;
@@ -135,7 +137,7 @@ export function prestigeDungeon(provider: string, expected: Progress, expectedSt
 
     const now = Date.now();
     const progress = refresh(reborn,now);
-    if (progress.gear.prestigeLevel >= enchantingLevel) await enableRunes(db, provider, now);
+    if (accessLevel(progress.gear) >= enchantingLevel) await enableRunes(db, provider, now);
     await resetRunSteps(db, provider, now);
     await save(db, provider, progress);
     return { progress, charge: 0, ascended: true };
@@ -148,9 +150,9 @@ export function attack(provider: string, expected: Progress, action: CombatActio
   return withLedgerTransaction(async (db) => {
     const current = await load(db, provider);
     const charge = await readAvailableCharge(db, provider);
-    const unchanged = { progress: current, charge, defeated: null, loot: null, damage: 0n, damageDealt: 0n, critical: false };
+    const unchanged = { progress: current, charge, defeated: null, loot: null, damage: 0n, damageDealt: 0n, critical: false, supercrit: false };
     if (current.runNumber !== expected.runNumber || current.offlineSince !== undefined || !isActive()) return unchanged;
-    if ((action === 'bleed' || typeof action === 'object') && (current.floorId !== expected.floorId || current.encounterId !== expected.encounterId)) return unchanged;
+    if ((action === 'bleed' || action === 'bloodFrenzy' || typeof action === 'object') && (current.floorId !== expected.floorId || current.encounterId !== expected.encounterId)) return unchanged;
 
     const now = Date.now();
     const selected = action === 'autoCast' ? nextAutoCast(current, now) : action;
@@ -164,11 +166,15 @@ export function attack(provider: string, expected: Progress, action: CombatActio
     const result = extra ? {
       progress:extra.progress, damageDealt:first.damageDealt+extra.damageDealt,
       defeated:extra.defeated && first.defeated ? {...extra.defeated,xp:first.defeated.xp+extra.defeated.xp} : first.defeated,
-      loot: {id:first.loot?.id ?? extra.loot?.id, scraps:(first.loot?.scraps??0)+(extra.loot?.scraps??0)},
+      loot: {
+        fragments: addFragments(addFragments(emptyFragments(), first.loot?.fragments), extra.loot?.fragments),
+        id: first.loot?.id ?? extra.loot?.id,
+        scraps: (first.loot?.scraps ?? 0) + (extra.loot?.scraps ?? 0),
+      },
     } : first;
     const progress = { ...advanceClearedDungeon(result.progress), combatSavedAt: Math.max(now, current.combatSavedAt ?? now) };
     await save(db, provider, progress);
-    return { ...result, progress, charge: charge - move.spend, damage: move.damage, critical: move.critical };
+    return { ...result, progress, charge: charge - move.spend, damage: move.damage, critical: move.critical, supercrit: move.supercrit };
   });
 }
 
@@ -212,7 +218,7 @@ export function startPuzzle(provider: string, expectedSequence: number) {
   return withLedgerTransaction(async db => {
     const p = await load(db, provider);
     const gear = p.gear;
-    if (gear.prestigeLevel < enchantingLevel || gear.puzzle || gear.sequence !== expectedSequence) return p;
+    if (accessLevel(gear) < enchantingLevel || gear.puzzle || gear.sequence !== expectedSequence) return p;
     await settleRuneCharge(db, provider, Date.now(), p.rhythmSince);
     if (!await spendCharge(db, runeWallet(provider), stepsPerAttempt)) return p;
     const id = gear.sequence + 1;
@@ -237,7 +243,7 @@ export function moveRune(provider: string, id: number, moves: number, a: number,
 export function transmute(provider: string, from: Color, to: Color) {
   return update(provider, p => {
     const runes = { ...p.gear.runes };
-    if (p.gear.prestigeLevel < enchantingLevel || from === to || !colors.includes(from) || !colors.includes(to) || runes[from] < 4) return p;
+    if (accessLevel(p.gear) < enchantingLevel || from === to || !colors.includes(from) || !colors.includes(to) || runes[from] < 4) return p;
     runes[from] -= 4;
     runes[to]++;
     return { ...p, gear: { ...p.gear, runes } };
@@ -287,13 +293,10 @@ export function expeditionAction(provider:string,action:ExpeditionAction) {
     if(action.type==='claim') {
       const job=p.expeditions?.jobs.find(j=>j.id===action.id);
       next=claim(p,action.id,now,upgradeCost(p));
-      if(next!==p && job?.success) {
-        if(job.reward.kind==='shards') {
-          await db.runAsync(`INSERT INTO credited_steps(provider,window_start,high_water) VALUES (?,-2,?)
-            ON CONFLICT(provider,window_start) DO UPDATE SET high_water=high_water+excluded.high_water`,
-            runeWallet(provider),job.reward.amount*stepsPerAttempt);
-        }
-        if(next.runEssence!==p.runEssence) next={...next,pendingPrestige:echoesFor(next.runEssence)};
+      if(next!==p && job?.success && job.reward.kind==='shards') {
+        await db.runAsync(`INSERT INTO credited_steps(provider,window_start,high_water) VALUES (?,-2,?)
+          ON CONFLICT(provider,window_start) DO UPDATE SET high_water=high_water+excluded.high_water`,
+          runeWallet(provider),job.reward.amount*stepsPerAttempt);
       }
     }
     if(next!==current) await save(db,provider,next);

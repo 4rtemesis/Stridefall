@@ -11,11 +11,11 @@ import { formatDuration, formatFamiliarCost, formatShopCost, formatValue } from 
 import type { OfflineSummary } from '../dungeon/offline';
 import { stepsPerAttempt } from '../dungeon/runes';
 import { RunePanel } from '../components/RunePanel';
-import { EquipmentPanel, LootPrompt } from '../components/EquipmentPanel';
-import { attributeIds, enchantingLevel, slotRequirement, slotUnlocked, equippedBonuses, slotNames, type CraftTarget, type GearAction, type SalvageSelection } from '../dungeon/equipment';
+import { EquipmentPanel, FragmentLine, LootPrompt } from '../components/EquipmentPanel';
+import { fragmentRarities, title, attributeIds, enchantingLevel, equippedBonuses, type CraftTarget, type GearAction, type SalvageSelection } from '../dungeon/equipment';
 import { attributeBonus, rollWisp, wispBalance, wispDelay, wisps, type Wisp } from '../dungeon/wisps';
-import { autoCastLevel, familiarEconomy, permanentPower, prestigeLevel, prestigeThreshold, prestigeBalance, stepsPerCharge, ultimateWallet } from '../dungeon/balance';
-import { autoAttackInterval, currentDefense, combatAutoRage, criticalMultiplier, effectiveAttributes, manualRage, masteryMultiplier, specialization, abilities, abilityBuffEndsAt, abilityCost, abilityDescription, activeSet, beastmasterActive, combatInterval, combatRageCapacity, abilityOptions, abilitySlotCount, abilityReady, familiarCombatStats, attackDamage, attacksPerSecond, attributeCap, attributes, autoCastSlots, criticalChance, currentEncounter, resolveAttack, levelProgress, nextAutoCast, pendingPoints, prestigeReward, rageCapacity, upgradeCost, type Ability, type Attribute, type AutoCastMode, type Progress, type Upgrade } from '../dungeon/progression';
+import { accessLevel, addEchoes, autoCastLevel, familiarEconomy, echoPowerUnits, legacyThresholds, type Echoes, prestigeLevel, prestigeThreshold, prestigeBalance, stepsPerCharge, ultimateWallet } from '../dungeon/balance';
+import { attributeUnlock, autoAttackInterval, combatAutoRage, criticalMultiplier, masteryMultiplier, specialization, abilities, abilityBuffEndsAt, abilityCost, abilityDescription, activeSet, beastmasterActive, combatInterval, combatRageCapacity, abilityOptions, abilityReady, familiarCombatStats, attackDamage, attributeCap, attributes, autoCastSlots, criticalChance, currentEncounter, resolveAttack, levelProgress, nextAutoCast, pendingPoints, rageCapacity, upgradeCost, type Ability, type Attribute, type AutoCastMode, type Progress, type Upgrade } from '../dungeon/progression';
 import { expeditionAction, learnTalent, type ExpeditionAction, startPuzzle, moveRune, transmute, acknowledgeTutorial, acknowledgeEquipment, attack, collectWisp, craftEquipment, salvageEquipment, dismissAbility, equipmentAction, loadDungeon, pauseDungeon, prestigeDungeon, purchaseUpgrade, replayDungeon, resetAttributes, resetDungeon, setFamiliarQuantity, setAbilitySlot, setAutoCast, spendAttribute, type CombatAction } from '../dungeon/save';
 import { healthConnect } from '../steps/healthConnect';
 import { createMockStepProvider } from '../steps/mock';
@@ -50,24 +50,12 @@ function attributeEffect(attribute: Attribute, rank: number, progress: Progress,
 }
 
 function combatRows(progress: Progress, now: number, familiarDps: number): [string, string | number | bigint][] {
-  const stats = effectiveAttributes(progress, now);
-  const rate = attacksPerSecond(stats.haste);
-  const rage = combatAutoRage(progress, now);
   const normalHit = (action: 'normal' | 'auto') =>
     resolveAttack({ ...progress, commanderTaps: 0 }, action, 0, now, () => 1)?.damage ?? 0n;
   return [
-    ['Familiar blades', `+${formatValue(weaponBonus(progress.familiars))}%`],
-    ['Normal tap damage', normalHit('normal')],
-    ['Critical chance', `${formatValue(criticalChance(progress, now))}%`],
-    ['Critical damage', `${formatValue(criticalMultiplier(progress))}×`],
-    ['Seconds per attack', speedFormat.format(1 / rate)],
-    ['Attacks per second', speedFormat.format(rate)],
+    ['Tap damage', normalHit('normal')],
     ['Auto-attack damage', normalHit('auto')],
     ['Familiar DPS', familiarDps],
-    ['Rage per auto-attack', rage],
-    ['Passive rage per second', rage * rate],
-    ['Rage per tap', manualRage(progress)],
-    ['Maximum rage', combatRageCapacity(progress, now)],
   ];
 }
 
@@ -138,6 +126,55 @@ function flashImpact(phase: Animated.Value, duration = combatImpactDuration) {
 }
 const damageDuration = 500;
 const rewardDuration = 3000;
+const roadmap = [
+  'Warrior and four starting slots', 'First ring slot',
+  'Enchanting, disenchanting and Stride Shards · Wizard (planned)',
+  'Second ring slot', 'Familiar Expeditions · Rogue (planned)',
+  'Stronghold Defence (planned)', 'Trinket slot (planned)', 'Trials (planned)',
+  'Necklace slot (planned)', 'Ancestral Shrine (planned)', 'Hero Classes (planned)',
+];
+
+function echoMultiplier(bank: Echoes, current: Echoes = 0) {
+  const numerator = echoPowerUnits(bank), denominator = echoPowerUnits(current);
+  const hundredths = (100n * numerator + denominator / 2n) / denominator;
+  if (numerator > denominator && hundredths === 100n) return '<1.01×';
+  return formatValue(hundredths < 100000n ? Number(hundredths) / 100 : numerator / denominator) + '×';
+}
+
+function LegacyOverview({ progress }: { progress: Progress }) {
+  const [expanded, setExpanded] = useState(false);
+  const { prestigeBonus: bank, pendingPrestige: potential, gear } = progress;
+  const after = addEchoes(bank, potential);
+  const level = prestigeLevel(bank);
+  const next = prestigeThreshold(level + 1);
+  return <>
+    {!progress.prestigeUnlocked && <Text style={styles.stat}>
+      Locked · Earn {prestigeBalance.rebirthUnlock} potential Echoes in one run to unlock Rebirth permanently.
+    </Text>}
+    <Text style={styles.label}>Banked Echoes · {formatValue(bank)} · {echoMultiplier(bank)} damage</Text>
+    <Text style={styles.label}>Potential Echoes · {formatValue(potential)}{!progress.prestigeUnlocked && ' / ' + prestigeBalance.rebirthUnlock}</Text>
+    <Text style={styles.stat}>After Rebirth · {formatValue(after)} Echoes · {echoMultiplier(after)} damage</Text>
+    <Text style={styles.enemy}>{echoMultiplier(after, bank)} current damage</Text>
+    <Text style={styles.stat}>Legacy {level} → {prestigeLevel(after)} after Rebirth</Text>
+    {next !== undefined ? <>
+      <Text style={styles.label}>Legacy {level + 1} · {BigInt(bank).toLocaleString()} / {BigInt(next).toLocaleString()} banked · {formatValue(BigInt(next) - BigInt(bank))} to go</Text>
+      <View style={styles.xpTrack}>
+        <View style={[styles.xpFill, { width: `${Number(BigInt(bank) * 10000n / BigInt(next)) / 100}%` }]} />
+      </View>
+    </> : <Text style={styles.label}>Highest Legacy level reached. Echoes still increase damage.</Text>}
+    {(accessLevel(gear) > level || (gear.legacyRing && level < 3)) && <Text style={styles.label}>
+      Earlier unlocks and talent points are protected. Each level grants its point only once.
+    </Text>}
+    <Action compact title={expanded ? 'Hide Legacy milestones' : 'View Legacy milestones'} onPress={() => setExpanded(!expanded)} />
+    {expanded && <>
+      <Text style={styles.label}>Planned features are unavailable.</Text>
+      {legacyThresholds.map((cost, i) => <Text key={i} style={i <= level ? styles.stat : styles.label}>
+        {i} · {formatValue(cost)} Echoes · {roadmap[i]}
+      </Text>)}
+    </>}
+  </>;
+}
+
 export default function DungeonScreen() {
   const [connection, setConnection] = useState<StepSnapshot['connection'] | null>(null);
   const [stepBalance, setStepBalance] = useState(0);
@@ -150,6 +187,7 @@ export default function DungeonScreen() {
   const [runeChargeUnits, setRuneChargeUnits] = useState(0);
   const [siphon] = useState(() => new Animated.Value(0));
   const lastSiphon = useRef(0);
+  const [inspectionId,setInspectionId] = useState<string>();
   const [equipmentOpen, openEquipment] = useState(false);
   const [gearError, setGearError] = useState('');
   const [lootQueue, setLootQueue] = useState<string[]>([]);
@@ -170,11 +208,12 @@ export default function DungeonScreen() {
   const [message, setMessage] = useState('');
   const [dps, setDps] = useState<number | bigint>(0);
   const damageSamples = useRef<DamageSample[]>([]);
-  const [damageShown, setDamageShown] = useState<{ id: number; damage: bigint; critical: boolean } | null>(null);
+  const [damageShown, setDamageShown] = useState<{ id: number; damage: bigint; critical: boolean; supercrit: boolean } | null>(null);
   const [rewardShown, setRewardShown] = useState<{ id: number; xp: number; kind: 'ordinary' | 'guardian' | 'boss' } | null>(null);
   const feedbackId = useRef(0);
   const nextFamiliarFeedback = useRef(0);
   const criticalVisibleUntil = useRef(0);
+  const supercritVisibleUntil = useRef(0);
   const damageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const rewardTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const majorRewardUntil = useRef(0);
@@ -204,7 +243,7 @@ export default function DungeonScreen() {
   const [prestiging, setPrestiging] = useState(false);
   const prestigePending = useRef(false);
 
-  const canTravel=(progress?.gear.prestigeLevel??0)>=expeditionLevel;
+  const canTravel=accessLevel(progress?.gear)>=expeditionLevel;
   const rhythm1=progress?.rhythmSince?.[0], rhythm2=progress?.rhythmSince?.[1];
   const activeEffects=(Object.keys(expeditionEffects) as Buff[]).filter(id=>(progress?.expeditionBuffs?.[id]??0)>clock);
   const completed=progress?.expeditions?.jobs.filter(j=>j.end<=clock).length??0;
@@ -229,7 +268,7 @@ export default function DungeonScreen() {
     const refresh=tripsOpen?setInterval(refreshTrips,15000):undefined;
     return ()=>{clearTimeout(initial);clearInterval(tick);clearInterval(refresh);};
   },[foreground,canTravel,tripsOpen,activeEffects.length]);
-  const shardsUnlocked = (progress?.gear.prestigeLevel ?? 0) >= enchantingLevel;
+  const shardsUnlocked = accessLevel(progress?.gear) >= enchantingLevel;
   const shards = Math.floor(runeChargeUnits / stepsPerAttempt);
   useEffect(() => {
     if (!foreground || !shardsUnlocked) return;
@@ -337,18 +376,21 @@ export default function DungeonScreen() {
           flashImpact(autoImpact);
         }
         const showNormal = time >= criticalVisibleUntil.current && (typeof action === 'string' || time >= nextFamiliarFeedback.current);
-        if (result.critical || showNormal) {
+        if (result.supercrit || (result.critical && time >= supercritVisibleUntil.current) || showNormal) {
+          if (result.supercrit) supercritVisibleUntil.current = time + damageDuration;
           if (result.critical) criticalVisibleUntil.current = time + damageDuration;
           if (typeof action === 'object') nextFamiliarFeedback.current = time + damageDuration;
           clearTimeout(damageTimer.current);
-          setDamageShown({ id: ++feedbackId.current, damage: result.damage, critical: result.critical });
+          setDamageShown({ id: ++feedbackId.current, damage: result.damage, critical: result.critical, supercrit: result.supercrit });
           damageTimer.current = setTimeout(() => setDamageShown(null), damageDuration);
         }
       }
       const lootId = result.loot?.id;
       if (lootId) setLootQueue(queue => queue.includes(lootId) ? queue : [...queue, lootId]);
-      if (result.loot?.scraps) {
-        showScraps('+' + result.loot.scraps + ' scraps');
+      const gains = fragmentRarities.flatMap(r => result.loot?.fragments?.[r] ? ['+' + result.loot.fragments[r] + ' ' + title(r) + ' frag.'] : []);
+      if (result.loot?.scraps) gains.unshift('+' + result.loot.scraps + ' scraps');
+      if (gains.length) {
+        showScraps(gains.join(' · '));
         clearTimeout(scrapTimer.current);
         scrapTimer.current = setTimeout(() => showScraps(''), 1500);
       }
@@ -368,7 +410,9 @@ export default function DungeonScreen() {
   async function handleGear(action: GearAction, id: string) {
     setGearError('');
     try {
-      setProgress(await equipmentAction(provider.id, action, id));
+      const next = await equipmentAction(provider.id, action, id);
+      setProgress(next);
+      if (action === 'salvage') setLootQueue(queue => queue.filter(key => next.gear.owned[key]));
     } catch {
       setGearError('Could not save the equipment change.');
     }
@@ -486,7 +530,7 @@ export default function DungeonScreen() {
   function confirmRestart() {
     Alert.alert(
       'Restart from scratch?',
-      'This returns you to Forest Path at level 1 and clears campaign progress, equipment, scraps, Aether, and Echoes. This also clears Rune Dust, saved boards, Stride Shards, expeditions, Proficiency and talents. You keep your ultimate charges.',
+      'This returns you to Forest Path at level 1 and clears campaign progress, equipment, scraps, fragments, Aether, and Echoes. This also clears Rune Dust, saved boards, Stride Shards, expeditions, Proficiency and talents. You keep your ultimate charges.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Restart', style: 'destructive', onPress: () => void startRun(true) },
@@ -529,7 +573,7 @@ export default function DungeonScreen() {
     return () => clearInterval(timer);
   }, [foreground, updateDps]);
 
-  const lastCooldown = Math.max(...Object.values(progress?.wisps ?? {}), wisp?.expires ?? 0,progress?.focusUntil ?? 0, progress?.keenEdgeUntil ?? 0, progress?.sunder?.until ?? 0, ...Object.values(progress?.cooldowns ?? {}));
+  const lastCooldown = Math.max(...Object.values(progress?.wisps ?? {}), wisp?.expires ?? 0,progress?.enrageUntil ?? 0, progress?.keenEdgeUntil ?? 0, progress?.sunder?.until ?? 0, ...Object.values(progress?.cooldowns ?? {}));
   useEffect(() => () => {
     clearTimeout(damageTimer.current);
     clearTimeout(rewardTimer.current);
@@ -698,6 +742,7 @@ export default function DungeonScreen() {
   const canUpgrade = !!progress && (progress.essence >= weaponCost || familiars.some(familiar => {
     const state = progress.familiars[familiar.id];
     const offer = familiarOffer(familiar, state?.level ?? 0, 1, progress.essence,progress.expeditions?.roster[familiar.id]?.rank);
+    if (state && state.level >= familiarEconomy.bladeLevel && !state.blade && progress.essence >= familiar.bladeCost) return true;
     return (offer.count > 0 && offer.cost <= progress.essence) || familiar.enhancements.some(({ level, cost }) =>
       !!state && state.level >= level && !state.enhancements.includes(level) && cost <= progress.essence);
   }));
@@ -705,25 +750,31 @@ export default function DungeonScreen() {
   const offlineCombat = offline?.combat;
   const familiarDps = progress && (statsOpen || shopOpen) ? familiarCombatStats(progress, clock) : null;
   const { charges, partialSteps } = ultimateWallet(stepBalance);
-  const ultimateReady = battling && charges > 0;
+  const ultimateReady = battling && charges > 0 && !shopOpen && !abilitiesOpen && !equipmentOpen
+    && !statsOpen && !attributesOpen && !tripsOpen && !runeOpen && !offline;
   function finishTutorial(id: string) {
     if (progress && !progress.tutorials.includes(id)) {
       void acknowledgeTutorial(provider.id, id).then(setProgress).catch(() => setMessage('Could not save tutorial.'));
     }
   }
-  function visitEquipment() {
+  function visitEquipment(itemId?: string) {
+    setInspectionId(itemId);
     if (progress?.gear.firstGuardian) finishTutorial('equipment');
     openEquipment(true);
   }
-  const tutorial = progress?.gear.firstGuardian && !progress.tutorials.includes('equipment')
-    ? { id: 'equipment', text: 'Open Equipment to equip your first armor.' }
-    : progress && level.level >= 10 && !progress.tutorials.includes('autoCast')
+  const tutorial = progress && level.level === 1 && !progress.tutorials.includes('combat') && !progress.seenAbilities.includes('crush')
+    ? { id: 'combat', text: 'Tap to attack. Taps and automatic attacks build rage. Spend 20 rage on Crush.' }
+    : progress && level.level >= attributeUnlock && points > 0 && !progress.tutorials.includes('attributes')
+    ? { id: 'attributes', text: 'Tap your level to spend your first attribute point.' }
+    : progress?.gear.firstGuardian && !progress.tutorials.includes('equipment')
+    ? { id: 'equipment', text: 'Open Equipment to see armor and crafting materials.' }
+    : progress && level.level >= autoCastLevel && !progress.tutorials.includes('autoCast')
       ? { id: 'autoCast', text: 'Open Abilities to set up Auto-Cast for a hotbar slot.' } : null;
-  const bonus = progress ? prestigeReward(progress) : 0;
+  const bonus = progress?.prestigeUnlocked ? progress.pendingPrestige : 0;
   const buffs = progress ? [
     ...(bonusRank ? [`+${bonusRank} all stats · ${formatDuration((progress.wisps.attributes ?? 0) - clock)}`] : []),
     ...((progress.wisps.fury ?? 0) > clock ? [`×${wispBalance.furyMultiplier} taps & ultimates · ${Math.ceil((progress.wisps.fury! - clock) / 1000)}s`] : []),
-    ...(['focus', 'keenEdge', 'rageSurge'] as const).filter(id => abilityBuffEndsAt(progress, id) > clock).map(id => abilities[id].name),
+    ...(['enrage', 'keenEdge', 'rageSurge'] as const).filter(id => abilityBuffEndsAt(progress, id) > clock).map(id => abilities[id].name),
     beastmasterActive(progress, clock) ? 'Beastmaster' : '',
     progress.critStreak ? 'Crit ×' + criticalMultiplier(progress, progress.critStreak) : '',
   ].filter(Boolean).join(' / ') : '';
@@ -760,8 +811,9 @@ export default function DungeonScreen() {
                 offlineCombat.levels ? `+${offlineCombat.levels} levels` : '',
                 offlineCombat.scraps ? `+${offlineCombat.scraps} scraps` : '',
                 offlineCombat.equipment ? `${offlineCombat.equipment} gear found` : '',
-                offlineCombat.duplicates ? `${offlineCombat.duplicates} duplicates converted to crafting scraps` : '',
-                progress?.prestigeUnlocked && offlineCombat.prestige ? `+${offlineCombat.prestige} pending Echoes` : '',
+                ...fragmentRarities.map(r => offlineCombat.fragments[r] ? '+' + offlineCombat.fragments[r] + ' ' + title(r) + ' fragments' : ''),
+                offlineCombat.duplicates ? `${offlineCombat.duplicates} duplicates salvaged` : '',
+                offlineCombat.prestige ? `+${formatValue(offlineCombat.prestige)} pending Echoes` : '',
               ].filter(Boolean).join(' / ')}</Text>}
 
               <Action title={offlineCombat?.completed ? 'Enter next dungeon' : 'Close'} onPress={() => {
@@ -780,9 +832,10 @@ export default function DungeonScreen() {
               {[
                 ...combatRows(progress, clock, familiarDps?.total ?? 0),
                 ['Recent combat DPS', dps],
-                ['Run Essence earned', progress.runEssence], ['Enemy defense factor', currentDefense(progress)], ['Total damage dealt', progress.lifetime.damage], ['Total manual taps', progress.lifetime.taps],
+                ['Run Essence earned', progress.runEssence], ['Total damage dealt', progress.lifetime.damage], ['Total manual taps', progress.lifetime.taps],
                 ['Enemies defeated', progress.lifetime.kills], ['Highest dungeon', progress.gear.highestDungeon],
-                ['Aether', progress.aether], ['Current Echoes', progress.prestigeBonus], ['Potential Echoes', prestigeReward(progress)],
+                ['Aether', progress.aether], ['Banked Echoes', progress.prestigeBonus], ['Potential Echoes', progress.pendingPrestige],
+                ['Permanent Echo damage', echoMultiplier(progress.prestigeBonus)], ['Legacy level', progress.gear.prestigeLevel],
                 ['Rebirths', progress.lifetime.prestiges], ['Steps credited', lifetimeSteps],
               ].map(([label, value]) => value !== undefined && <View key={label} style={styles.statsDetailRow}>
                 <Text style={styles.label}>{label}</Text>
@@ -798,7 +851,7 @@ export default function DungeonScreen() {
         start={async () => { const next = await startPuzzle(provider.id, progress.gear.sequence); setProgress(next); if (next.gear.sequence > progress.gear.sequence) setRuneChargeUnits(value => Math.max(0, value - stepsPerAttempt)); await synchronize(); }}
         move={async (a,b) => { const puzzle = progress.gear.puzzle; if (puzzle) setProgress(await moveRune(provider.id, puzzle.id, puzzle.moves, a,b)); }}
         exchange={async (from,to) => setProgress(await transmute(provider.id, from,to))} />}
-      {progress && equipmentOpen && !runeOpen && <EquipmentPanel shards={shards} onSalvage={handleSalvage} tutorials={progress.tutorials} finishTutorial={finishTutorial} onRunes={() => openRunes(true)} gear={progress.gear} message={gearError} act={handleGear} onCraft={handleCraft} close={closeEquipment} />}
+      {progress && equipmentOpen && !runeOpen && <EquipmentPanel shards={shards} onSalvage={handleSalvage} initialItem={inspectionId} onRunes={() => openRunes(true)} gear={progress.gear} message={gearError} act={handleGear} onCraft={handleCraft} close={closeEquipment} />}
       <EffectTicks active={battling} nextTick={bleedTick} run={run} onTick={() => fight('bleed')} />
       <EffectTicks active={battling} nextTick={rageTick} run={run} onTick={() => fight('rageTick')} />
       <Pressable
@@ -824,17 +877,19 @@ export default function DungeonScreen() {
           {progress && (
             <View pointerEvents="box-none" style={styles.playerRow}>
               <View style={styles.equipmentHeader}>
-                {shardsUnlocked && <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.stat, styles.shards]}
-                  accessibilityLabel={`Stride Shards ${shards}`}>◈ {formatValue(shards)}</Text>}
-                <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.stat, styles.aether]}
-                  accessibilityLabel={`Aether ${formatValue(progress.aether)}`}>◆ {formatValue(progress.aether)}</Text>
-                <Text style={styles.stat} accessibilityLabel={`Scraps ${formatValue(progress.gear.scraps)}`}>{'\u2699\uFE0E'} {formatValue(progress.gear.scraps)}</Text>
+                <FragmentLine fragments={progress.gear.fragments} />
+                <Text numberOfLines={1} adjustsFontSizeToFit style={styles.stat} accessibilityLabel={`Scraps ${formatValue(progress.gear.scraps)}`}>{'\u2699\uFE0E'} {formatValue(progress.gear.scraps)}</Text>
+                <View style={styles.equipmentTools}>
+                  <MenuAction kind="equipment" label="Open equipment" expanded={equipmentOpen} onPress={() => visitEquipment()} />
+                  {shardsUnlocked && <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.stat, styles.shards]}
+                    accessibilityLabel={`Stride Shards ${shards}`}>◈ {formatValue(shards)}</Text>}
+                </View>
               </View>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Level ${level.level}, ${points} attribute points available`}
                 accessibilityHint="Open attributes"
-                onPress={() => { setAttributeError(false); setAttributesOpen(true); }}
+                onPress={() => { setAttributeError(false); if (level.level >= attributeUnlock) finishTutorial('attributes'); setAttributesOpen(true); }}
                 style={styles.levelBlock}
               >
                 <View style={styles.levelHeading}>
@@ -875,29 +930,19 @@ export default function DungeonScreen() {
             <View pointerEvents="box-none" style={styles.battleBody}
               onLayout={({ nativeEvent: { layout: { width, height, y } } }) => setBattleArea({ width, height, y })}>
               <View pointerEvents="box-none" style={styles.equipmentAction}>
-                <MenuAction kind="equipment" label="Open equipment" expanded={equipmentOpen} onPress={visitEquipment} />
-                {pendingLoot && !equipmentOpen && !offline && <LootPrompt id={pendingLoot} open={() => { setLootQueue(queue => queue.filter(id => id !== pendingLoot)); visitEquipment(); }} />}
+                {pendingLoot && !equipmentOpen && !offline && <LootPrompt id={pendingLoot} open={() => { setLootQueue(queue => queue.filter(id => id !== pendingLoot)); visitEquipment(pendingLoot); }} />}
                 {!!scrapReward && <Text pointerEvents="none" style={styles.label}>{scrapReward}</Text>}
               </View>
               {wisp && battling && !equipmentOpen && !offline && !shopOpen && <MovingWisp type={wisp.type} area={battleArea} onCatch={() => void handleWisp()} />}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Charge, ${charges.toLocaleString()} available, ${partialSteps} of ${stepsPerCharge} steps toward the next charge`}
-                accessibilityHint={`Spends one charge to deal ${formatValue(resolveAttack(progress, 'ultimate', stepsPerCharge, clock)?.damage ?? 0n)} damage`}
-                accessibilityState={{ disabled: !ultimateReady }}
-                disabled={!ultimateReady || shopOpen}
-                pointerEvents={shopOpen ? 'none' : 'auto'}
-                onPress={() => void fight('ultimate')}
-                style={({ pressed }) => [styles.ultimate, ultimateReady && styles.ultimateReady, pressed && styles.ultimatePressed]}
-              >
-                <Text numberOfLines={1} adjustsFontSizeToFit style={styles.ultimateText}>{formatCharges(stepBalance)}</Text>
-              </Pressable>
+              <UltimateButton ready={ultimateReady} balance={stepBalance}
+                damage={resolveAttack(progress, 'ultimate', stepsPerCharge, clock)?.damage ?? 0n}
+                fire={() => void fight('ultimate')} />
               <View pointerEvents="box-none" style={styles.arenaRow}>
                 <View pointerEvents="none" style={styles.arena}>
                   <View style={styles.damageSlot}>
                     {damageShown && (
                       <FloatingFeedback key={damageShown.id} duration={damageDuration}>
-                        <Text style={[styles.damageText, damageShown.critical && styles.criticalText]} numberOfLines={1} adjustsFontSizeToFit>{damageShown.critical && '✦ CRIT '}{formatValue(damageShown.damage)}</Text>
+                        <Text style={[styles.damageText, damageShown.critical && styles.criticalText, damageShown.supercrit && styles.supercritText]} numberOfLines={1} adjustsFontSizeToFit>{damageShown.supercrit ? '✦ SUPERCRIT ' : damageShown.critical && '✦ CRIT '}{formatValue(damageShown.damage)}</Text>
                       </FloatingFeedback>
                     )}
                   </View>
@@ -939,7 +984,7 @@ export default function DungeonScreen() {
               {!!message && <Text pointerEvents="none" accessibilityLiveRegion="polite" style={styles.message}>{message}</Text>}
               <View pointerEvents="box-none" style={styles.combatActions}>
                 <View style={styles.abilitiesAction}>
-                  <MenuAction kind="abilities" label="Open abilities" expanded={abilitiesOpen} onPress={() => { setAbilitiesError(false); selectAbilitySlot(0); if (level.level >= 10) finishTutorial('autoCast'); setAbilitiesOpen(true); }} />
+                  <MenuAction kind="abilities" label="Open abilities" expanded={abilitiesOpen} onPress={() => { setAbilitiesError(false); selectAbilitySlot(0); if (level.level >= autoCastLevel) finishTutorial('autoCast'); setAbilitiesOpen(true); }} />
                 </View>
                 {canTravel && <Action compact title={'Expeditions'+(completed?' · ✓'+completed:'')+(trainingPoints?' · +'+trainingPoints:'')} accessibilityLabel="Open familiar expeditions" onPress={()=>setTripsOpen(true)}/>}
                 {rewardShown && (
@@ -965,7 +1010,7 @@ export default function DungeonScreen() {
                   onPress={() => { setShopError(false); setWeaponDetailsOpen(false); setShopOpen(!shopOpen); }}
                 />
               </View>
-              {availableAbilities.filter(option => !progress.seenAbilities.includes(option)).map(option => (
+              {availableAbilities.filter(option => option !== 'crush' && !progress.seenAbilities.includes(option)).slice(0, 1).map(option => (
                 <Pressable key={option} accessibilityRole="button" accessibilityHint="Dismiss ability tip" style={styles.tip} onPress={() => void hideTip(option)}>
                   <AbilityTitle progress={progress} id={option} unlocked />
                   <AbilityDetails progress={progress} id={option} />
@@ -984,7 +1029,9 @@ export default function DungeonScreen() {
                     const showTip = !progress.seenAbilities.includes(option);
                     const autoCastMode = unlockedSlots ? progress.autoCastBySlot[slot] : undefined;
                     const cost = option === 'execute' ? 'All rage' : `${abilityCost(progress, option)} rage`;
-                    const status = seconds > 0 ? `${seconds}s${buffActive ? ' active' : ''}` : cost;
+                    const status = seconds > 0 ? `${seconds}s${buffActive ? ' active' : ''}`
+                      : option === 'exploit' && !progress.exploitReady ? 'Need crit'
+                      : option === 'bloodFrenzy' && !progress.bleeds.length ? 'Need bleed' : cost;
                     return (
                       <View key={slot} style={[styles.hotbarSlot, abilityTip === slot && styles.hotbarSlotRaised]}>
                         {abilityTip === slot && <View pointerEvents="none" style={[styles.hotbarTip, slot < 2 ? styles.hotbarTipLeft : slot > 2 ? styles.hotbarTipRight : styles.hotbarTipCenter]}>
@@ -992,9 +1039,9 @@ export default function DungeonScreen() {
                           <AbilityDetails progress={progress} id={option} />
                         </View>}
                         <Action title={ability.name} subtitle={status}
-                        accessibilityLabel={`${ability.name}, ${seconds > 0 ? `${seconds} seconds ${buffActive ? 'of buff' : 'until ready'}` : cost}${autoCastMode ? `, Auto-Cast ${autoCastMode === 'fullRage' ? 'at full rage' : 'when available'}` : ''}`}
+                        accessibilityLabel={`${ability.name}, ${ready ? 'ready, ' : ''}${status}${autoCastMode ? `, Auto-Cast ${autoCastMode === 'fullRage' ? 'at full rage' : 'when available'}` : ''}`}
                         autoCastMode={autoCastMode}
-                        highlighted={(option === 'cleave' && progress.cleaveReady) || buffActive}
+                        highlighted={(option === 'exploit' && progress.exploitReady) || (option === 'bloodFrenzy' && ready) || buffActive}
                         onLongPress={() => setAbilityTip(slot)}
                         onPressOut={() => setAbilityTip(null)}
                         muted={!ready}
@@ -1048,12 +1095,6 @@ export default function DungeonScreen() {
           <View style={styles.shopOverlay}>
             <Pressable accessibilityRole="button" accessibilityLabel="Close abilities" style={StyleSheet.absoluteFill} onPress={() => setAbilitiesOpen(false)} />
             <View style={[styles.abilitiesPopup, { top: battleArea.y, height: battleArea.height + 10 }]}>
-              <View style={styles.abilitiesHeader}>
-                <Text accessibilityRole="header" style={styles.abilitiesTitle}>Abilities</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Close abilities panel" onPress={() => setAbilitiesOpen(false)} style={styles.panelClose}>
-                  <Text style={styles.stat}>Close</Text>
-                </Pressable>
-              </View>
               <View style={styles.row}>
                 {progress.abilitySlots.map((ability, slot) => {
                   const mode = !!unlockedSlots && progress.autoCastBySlot[slot];
@@ -1061,7 +1102,7 @@ export default function DungeonScreen() {
                     <Pressable key={slot} accessibilityRole="button"
                       accessibilityLabel={`Slot ${slot + 1}, ${ability ? abilities[ability].name : 'empty'}${mode ? ', Auto-Cast on' : ''}`}
                       accessibilityState={{ selected: selectedAbilitySlot === slot }}
-                      onPress={() => { selectAbilitySlot(slot); if (level.level >= 10) finishTutorial('autoCast'); }}
+                      onPress={() => { selectAbilitySlot(slot); if (level.level >= autoCastLevel) finishTutorial('autoCast'); }}
                       style={[styles.slotButton, selectedAbilitySlot === slot && styles.slotButtonSelected, mode && { borderWidth: 2, borderColor: autoCastColors[mode] }]}>
                       <Text style={[styles.stat, selectedAbilitySlot === slot && styles.buttonText]}>{slot + 1}</Text>
                       {ability && <Text style={styles.label}>{abilities[ability].icon}</Text>}
@@ -1069,7 +1110,7 @@ export default function DungeonScreen() {
                   );
                 })}
               </View>
-              <Text style={styles.label}>Auto-Cast · {enabledSlots}/{unlockedSlots} assigned{unlockedSlots < abilitySlotCount && ` · Next slot at level ${(unlockedSlots + 1) * autoCastLevel}`}</Text>
+              <Text style={styles.label}>Auto-Cast · {enabledSlots}/{unlockedSlots} assigned</Text>
               <View style={styles.abilitySettings}>
                 {selectedAbilitySlot !== null && progress.abilitySlots[selectedAbilitySlot] && unlockedSlots > 0 && (
                   <View style={styles.autoCastHeader}>
@@ -1088,11 +1129,6 @@ export default function DungeonScreen() {
                     })}
                   </View>
                 )}
-                {selectedAbilitySlot !== null && progress.abilitySlots[selectedAbilitySlot] && (
-                  <Pressable accessibilityRole="button" accessibilityLabel={`Clear slot ${selectedAbilitySlot + 1}`} style={styles.autoCastToggle} onPress={() => void equipAbility(null)}>
-                    <Text style={styles.abilityHeaderButtonText}>Clear</Text>
-                  </Pressable>
-                )}
               </View>
               {abilitiesError && <Text accessibilityLiveRegion="polite" style={styles.message}>Could not save abilities. Try again.</Text>}
               <ScrollView style={styles.abilityList} contentContainerStyle={styles.abilityListContent}>
@@ -1104,7 +1140,7 @@ export default function DungeonScreen() {
                     <View key={id} style={styles.abilityCard}>
                       <Pressable disabled={selectedAbilitySlot === null} accessibilityRole="button"
                         accessibilityLabel={`Equip ${ability.name}`} onPress={() => void equipAbility(id)}
-                        style={selectedAbilitySlot !== null && styles.equipTarget}>
+                        style={styles.equipTarget}>
                         <AbilityTitle progress={progress} id={id} />
                         {slot !== -1 && <Text style={styles.label}>Slot {slot + 1}</Text>}
                         <AbilityDetails progress={progress} id={id} />
@@ -1156,15 +1192,28 @@ export default function DungeonScreen() {
                   </View>
                   {weaponDetailsOpen && (
                     <View style={styles.familiarDetails}>
-                      <Text style={styles.label}>Familiar blades · +{formatValue(weaponBonus(progress.familiars))}% weapon damage</Text>
-                      <Text style={styles.label}>Buy a familiar’s level {familiarEconomy.bladeLevel} enhancement to add {formatValue(familiarEconomy.bladePercentPerLevel)}% per level to taps, auto-attacks and weapon-based abilities. Blades stack additively.</Text>
+                      {weaponBonus(progress.familiars) > 0 && <Text style={styles.stat}>Familiar blades · +{formatValue(weaponBonus(progress.familiars))}% weapon damage</Text>}
+                      {familiars.map(({ id, name, bladeCost }) => {
+                        const state = progress.familiars[id];
+                        if (!state || state.level < familiarEconomy.bladeLevel) return null;
+                        return <View key={id} style={styles.familiarShopRow}>
+                          <Text style={[styles.label, styles.enhancementName]}>{bladeNames[id]}{'\n'}
+                            {state.blade ? '+' + formatValue(bladeBonus(state)) + '% weapon damage'
+                              : 'Scales with ' + name + ' level'}
+                          </Text>
+                          {!state.blade && <Action compact title={`${formatFamiliarCost(bladeCost)} ✦`}
+                            accessibilityLabel={`Buy ${bladeNames[id]} for ${formatFamiliarCost(bladeCost)} Essence`}
+                            disabled={progress.essence < bladeCost}
+                            onPress={() => void upgrade({ familiar: id, blade: true })} />}
+                        </View>;
+                      })}
                       <Text style={styles.label}>{formatValue(attackDamage({ ...progress, weaponUpgrades: progress.weaponUpgrades + 1 }))} dmg after upgrade</Text>
                     </View>
                   )}
                 </View>
                 <FamiliarShop roster={canTravel?progress.expeditions?.roster:undefined} progress={progress.familiars} quantity={progress.familiarQuantity ?? 1} combat={familiarDps!} essence={progress.essence} onPurchase={upgrade} />
                 <View style={styles.shopItem}>
-                  <Action compact title={'Rebirth'+(talentPoints(progress)>0?' · '+talentPoints(progress)+' talent points':'')} onPress={() => { setPrestigeError(''); setPrestigeOpen(true); }} />
+                  <Action compact title={!progress.prestigeUnlocked ? 'Rebirth locked · '+progress.pendingPrestige+'/'+prestigeBalance.rebirthUnlock : 'Rebirth'+(talentPoints(progress)>0?' · '+formatValue(talentPoints(progress))+' talent points':'')} onPress={() => { setPrestigeError(''); setPrestigeOpen(true); }} />
                   <Action compact title="Restart from scratch" onPress={confirmRestart} />
                 </View>
                 {shopError && <Text accessibilityLiveRegion="polite" style={styles.label}>Could not save the upgrade. Try again.</Text>}
@@ -1178,7 +1227,8 @@ export default function DungeonScreen() {
           <View style={styles.modalBackdrop}>
             <ScrollView style={styles.levelPopup} contentContainerStyle={styles.levelPopupContent} bounces={false}>
               <Text accessibilityRole="header" style={styles.enemy}>Attributes</Text>
-              <Text style={styles.label}>{points} {points === 1 ? 'point' : 'points'} available</Text>
+              {level.level < attributeUnlock ? <Text style={styles.label}>Allocation unlocks at level {attributeUnlock}. Equipment bonuses are active.</Text> :
+              <Text style={styles.label}>{points} {points === 1 ? 'point' : 'points'} available</Text>}
               {bonusRank > 0 && <Text style={styles.wispBonus}>+{bonusRank} all attributes · {formatDuration((progress.wisps.attributes ?? 0) - clock)} left</Text>}
               {attributeIds.map(attribute => {
                 const rank = progress.attributes[attribute];
@@ -1207,8 +1257,8 @@ export default function DungeonScreen() {
                     </View>
                   {specialization[attribute].map((description, i) => {
                     const threshold = (i + 1) * 25;
-                    if (rank+enlightenment < threshold) return null;
-                    return <Text key={description} style={styles.label}>{rank<threshold?'Temporary · ':''}{threshold}/{threshold} · {description}</Text>;
+                    if (rank < threshold) return null;
+                    return <Text key={description} style={styles.label}>{threshold}/{threshold} · {description}</Text>;
                   })}
                   </View>
                 );
@@ -1229,16 +1279,9 @@ export default function DungeonScreen() {
           <View style={styles.modalBackdrop}>
             <ScrollView style={styles.levelPopup} contentContainerStyle={styles.levelPopupContent} bounces={false}>
               <Text accessibilityRole="header" style={styles.enemy}>Rebirth</Text>
-              <Text style={styles.stat}>Legacy Level {prestigeLevel(progress.prestigeBonus)}</Text>
-              <Text style={styles.label}>{progress.prestigeBonus} Echoes · {formatValue(permanentPower(progress.prestigeBonus))}× damage</Text>
-              {progress.prestigeUnlocked && <Text style={styles.label}>{progress.pendingPrestige} pending Echoes · projected Legacy Level {prestigeLevel(progress.prestigeBonus + progress.pendingPrestige)}</Text>}
-              <Text style={styles.label}>{progress.prestigeBonus} / {prestigeThreshold(prestigeLevel(progress.prestigeBonus) + 1)} Echoes toward next level</Text>
-              {!slotUnlocked(progress.gear,'ring') && <Text style={styles.label}>Legacy {slotRequirement('ring')} · {slotNames.ring}</Text>}
-              {prestigeLevel(progress.prestigeBonus) < enchantingLevel && <Text style={styles.label}>Legacy {enchantingLevel} · Enchanting, disenchanting and Stride Shards</Text>}
-              {!slotUnlocked(progress.gear,'ring2') && <Text style={styles.label}>Legacy {slotRequirement('ring2')} · {slotNames.ring2}</Text>}
-              {!canTravel && <Text style={styles.label}>Legacy {expeditionLevel} · Familiar Expeditions</Text>}
-              {progress.gear.prestigeLevel>0&&<>
-                <Text style={styles.stat}>Permanent talents · {talentPoints(progress)} points</Text>
+              <LegacyOverview progress={progress} />
+              {accessLevel(progress.gear)>0&&<>
+                <Text style={styles.stat}>Permanent talents · {formatValue(talentPoints(progress))} points</Text>
                 <Text style={styles.label}>One point per Legacy level. Rebirth keeps your choices.</Text>
                 {(Object.keys(talents) as Talent[]).map(id=>{
                   const [name,max,detail]=talents[id],rank=progress.talents?.[id]??0;
@@ -1250,10 +1293,9 @@ export default function DungeonScreen() {
                   </View>;
                 })}
               </>}
-              {!progress.prestigeUnlocked && <Text style={styles.label}>Clear {prestigeBalance.requiredDungeons} dungeon{prestigeBalance.requiredDungeons === 1 ? '' : 's'} to unlock Rebirth.</Text>}
               {progress.prestigeUnlocked && !bonus && <Text style={styles.label}>Siphon Essence to earn Echoes.</Text>}
               <Text style={styles.label}>Highest dungeon reached: {progress.gear.highestDungeon}</Text>
-              <Text style={styles.label}>Keeps equipment, enchantments, Dust, crafting scraps, rarity unlocks, Echoes, Aether, and Stride Shards. Proficiency and expeditions carry over.</Text>
+              <Text style={styles.label}>Keeps equipment, enchantments, Dust, crafting scraps, fragments, rarity unlocks, Echoes, Aether, and Stride Shards. Proficiency and expeditions carry over.</Text>
               <Text style={styles.label}>Resets dungeon progress, Essence, levels, allocated points, infusions, familiars, ability access, autocast assignments, active buffs and rage.</Text>
               <Text style={styles.stat}>Lose {charges.toLocaleString()} unused ultimate {charges === 1 ? 'charge' : 'charges'} and {partialSteps.toLocaleString()} steps of partial progress.</Text>
               {prestigeError !== '' && <Text accessibilityLiveRegion="polite" style={styles.message}>{prestigeError}</Text>}
@@ -1332,7 +1374,7 @@ function FamiliarShop({ roster, progress, quantity, combat, essence, onPurchase 
                   {level ? `Lv. ${level}` : 'Locked'}
                   {hasEnhancement && <Text style={styles.enhancementReady}> {'\u2726'}</Text>}
                 </Text>
-                {level > 0 && <Text style={styles.label}>{formatValue(stats.dps)} DPS ({totalDps ? (100 * stats.dps / totalDps).toFixed(1) : 0}%)</Text>}
+                {level > 0 && <Text style={styles.label}>{formatValue(stats.dps)} DPS ({totalDps ? (stats.dps / totalDps * 100).toFixed(1) : 0}%)</Text>}
               </Pressable>
               {level < familiarLevelCap && (
                 <View style={styles.familiarBuy}>
@@ -1350,12 +1392,9 @@ function FamiliarShop({ roster, progress, quantity, combat, essence, onPurchase 
                 {roster && <Proficiency roster={roster} id={id}/>}
                 <Text style={styles.label}>{familiarSpeedFormat.format(level ? stats.speed : 1 / familiar.interval)} attacks/s</Text>
                 <Text style={styles.label}>{formatValue(stats.damage)} damage/hit</Text>
-                <Text style={styles.label}>{bladeNames[id]} · {bladeBonus(state)
-                  ? `+${formatValue(bladeBonus(state))}% weapon damage`
-                  : `Buy the level ${familiarEconomy.bladeLevel} enhancement for +${formatValue(familiarEconomy.bladePercentPerLevel)}% weapon damage per ${name} level.`}</Text>
                 {available.map(item => (
                   <View key={item.level} style={styles.familiarShopRow}>
-                    <Text style={[styles.label, styles.enhancementName]}>{item.name}{'\n'}{item.multiplier}× damage{item.level === familiarEconomy.bladeLevel && ` + ${bladeNames[id]}`}</Text>
+                    <Text style={[styles.label, styles.enhancementName]}>{item.name}{'\n'}{item.multiplier}× damage</Text>
                     <Action compact title={`${formatFamiliarCost(item.cost)} ✦`}
                       accessibilityLabel={`Buy ${item.name}, level ${item.level}, ${item.multiplier} times damage for ${formatFamiliarCost(item.cost)} essence`}
                       disabled={essence < item.cost}
@@ -1438,6 +1477,47 @@ function FloatingFeedback({ children, duration }: { children: React.ReactNode; d
   );
 }
 
+const ultimateHoldMs = 1000;
+
+function UltimateButton({ ready, balance, damage, fire }: {
+  ready: boolean; balance: number; damage: bigint; fire: () => void;
+}) {
+  const [fill] = useState(() => new Animated.Value(0));
+  const held = useRef(false);
+  const reset = useCallback(() => {
+    held.current = false;
+    fill.stopAnimation();
+    fill.setValue(0);
+  }, [fill]);
+  useEffect(() => reset, [ready, reset]);
+  const { charges, partialSteps } = ultimateWallet(balance);
+  return <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={`Ultimate, ${charges.toLocaleString()} available, ${partialSteps} of ${stepsPerCharge} steps toward the next charge`}
+    accessibilityHint={`Hold for one second to spend one charge and deal ${formatValue(damage)} damage`}
+    disabled={!ready}
+    delayLongPress={ultimateHoldMs}
+    onPressIn={() => {
+      held.current = true;
+      fill.setValue(0);
+      Animated.timing(fill, { toValue: 1, duration: ultimateHoldMs, easing: Easing.linear, useNativeDriver: true }).start();
+    }}
+    onPressOut={reset}
+    onLongPress={() => {
+      if (!ready || !held.current) return;
+      held.current = false;
+      fill.setValue(1);
+      fire();
+    }}
+    style={[styles.ultimate, ready && styles.ultimateReady]}>
+    <Animated.View pointerEvents="none" style={[styles.ultimateFill, {
+      transform: [{ translateY: fill.interpolate({ inputRange: [0, 1], outputRange: [68, 0] }) }],
+    }]} />
+    <Text numberOfLines={1} adjustsFontSizeToFit style={styles.ultimateText}>{formatCharges(balance)}</Text>
+    {ready && <Text style={styles.holdHint}>HOLD</Text>}
+  </Pressable>;
+}
+
 const menuIcons = { abilities: '\u2726', upgrades: '\u2692\uFE0E' };
 
 function MenuAction({ kind, label, expanded, muted = false, onPress }: {
@@ -1452,6 +1532,7 @@ function MenuAction({ kind, label, expanded, muted = false, onPress }: {
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ expanded }}
+      hitSlop={kind === 'equipment' ? { top: 4, bottom: 4 } : undefined}
       onPress={onPress}
       style={({ pressed }) => [styles.menuButton, styles[kind], (pressed || muted) && styles.menuButtonMuted]}
     >
@@ -1506,9 +1587,10 @@ function Action({ title, subtitle, accessibilityLabel, disabled = false, muted =
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7fa' },
   screen: { flex: 1, width: '100%', maxWidth: 560, alignSelf: 'center', padding: 14, gap: 10 },
-  ultimate: { alignSelf: 'center', width: 68, height: 68, borderRadius: 34, marginTop: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#70568c', paddingHorizontal: 14, paddingVertical: 5 },
-  ultimateReady: { backgroundColor: '#592b9c' },
-  ultimatePressed: { backgroundColor: '#43197e' },
+  ultimate: { overflow: 'hidden', alignSelf: 'center', width: 68, height: 68, borderRadius: 34, marginTop: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#70568c', paddingHorizontal: 14, paddingVertical: 5 },
+  ultimateReady: { backgroundColor: '#764bb6' },
+  ultimateFill: { ...StyleSheet.absoluteFill, backgroundColor: '#351064' },
+  holdHint: { color: '#fff', fontSize: 10, letterSpacing: 1, fontWeight: '700' },
   ultimateText: { color: '#fff', fontWeight: '700', fontSize: 20, fontVariant: ['tabular-nums'] },
 
   header: { gap: 4 },
@@ -1520,8 +1602,8 @@ const styles = StyleSheet.create({
   xpFill: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: '#aeb7ea' },
   xpText: { textAlign: 'center', color: '#29245b', fontSize: 12, fontWeight: '700' },
   respec: { alignSelf: 'center' },
-  shards: { color: '#096781' },
-  aether: { color: wisps.aether.color },
+  equipmentTools: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  shards: { color: '#096781', flexShrink: 1 },
   equipmentAction: { position: 'absolute', left: 0, top: 0, right: '50%', marginRight: 38, gap: 4, zIndex: 2, alignItems: 'flex-start' },
   equipmentHeader: { flex: 1, alignItems: 'flex-start', gap: 2 },
   tutorial: { paddingHorizontal: 10, paddingVertical: 7, backgroundColor: '#d8eee4', borderRadius: 6 },
@@ -1557,6 +1639,7 @@ const styles = StyleSheet.create({
   enemy: { fontSize: 27, fontWeight: '700', color: '#182321', textAlign: 'center' },
   damageSlot: { minHeight: 45, justifyContent: 'center' },
   damageText: { fontSize: 18, fontWeight: '800', color: '#a7352c', textAlign: 'center' },
+  supercritText: { color: '#7620bd', textShadowColor: '#ebbaff', fontSize: 34 },
   criticalText: { fontSize: 30, fontWeight: '900', color: '#a63b05', textShadowColor: '#ffd883', textShadowRadius: 5 },
   enemyEffects: { gap: 2 },
   sunderEffect: { fontSize: 11, color: '#80551c', fontWeight: '700', fontVariant: ['tabular-nums'] },
@@ -1586,7 +1669,7 @@ const styles = StyleSheet.create({
   abilitiesAction: { marginRight: 'auto' },
   menuButton: { width: 44, height: 44, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   abilities: { backgroundColor: '#315984' },
-  equipment: { backgroundColor: '#135544' },
+  equipment: { backgroundColor: '#135544', height: 36 },
   upgrades: { backgroundColor: '#80551c' },
   menuButtonMuted: { opacity: 0.7 },
   shield: { width: 20, height: 16, marginBottom: 5, borderRadius: 3, backgroundColor: '#fff', alignItems: 'center' },
@@ -1596,14 +1679,11 @@ const styles = StyleSheet.create({
   emptyAbilitySlot: { flex: 1 },
   slotButton: { flex: 1, minHeight: 44, gap: 1, justifyContent: 'center', alignItems: 'center', borderRadius: 7, backgroundColor: '#e5eee9' },
   slotButtonSelected: { backgroundColor: '#315984' },
-  abilitiesHeader: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 5 },
-  abilitiesTitle: { flex: 1, fontSize: 16, fontWeight: '700', color: '#182321', textAlign: 'center' },
-  panelClose: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 6 },
   abilitySettings: { flexDirection: 'row', gap: 4, flexWrap: 'wrap' },
   autoCastHeader: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   abilityHeaderButtonText: { fontSize: 11, fontWeight: '700', color: '#182321' },
   abilityHeaderButtonTextSelected: { color: '#fff' },
-  equipTarget: { padding: 4, margin: -4, gap: 4, borderRadius: 4, backgroundColor: '#f5f7fa' },
+  equipTarget: { gap: 4 },
   abilityList: { flex: 1 },
   abilityListContent: { gap: 5 },
   abilityCard: { gap: 5, padding: 8, backgroundColor: '#e5eee9', borderColor: '#d2e0d8', borderWidth: 1, borderRadius: 8 },

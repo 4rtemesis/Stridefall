@@ -1,9 +1,11 @@
-﻿import { damageUpgradeBalance, weaponBalance, permanentPower } from '../src/dungeon/balance.ts';
+import { familiarMetrics } from './familiar-metrics.mjs';
+import { rollWisp, wispDelay } from '../src/dungeon/wisps.ts';
+﻿import { damageUpgradeBalance, weaponBalance, familiarEconomy, permanentPower } from '../src/dungeon/balance.ts';
 import { readFileSync } from 'node:fs';
 import { advanceFamiliarAttacks, familiars, familiarStats, familiarOffer } from '../src/dungeon/familiars.ts';
 import { changeGear, itemById } from '../src/dungeon/equipment.ts';
 import { simulateOffline } from '../src/dungeon/offline.ts';
-import { abilityReady, allocatePoint, ascend, attackDamage, beginNextRun, buyUpgrade, combatInterval, configureAutoCast, currentEncounter, levelProgress, migrateCampaign, nextAutoCast, pendingPoints, prestigeReward, resolveAttack, startCampaign, strike, upgradeCost } from '../src/dungeon/progression.ts';
+import { abilities, autoCastSlots, abilityReady, allocatePoint, ascend, attackDamage, beginNextRun, buyUpgrade, catchWisp, combatInterval, configureAutoCast, currentEncounter, levelProgress, migrateCampaign, nextAutoCast, pendingPoints, prestigeReward, resolveAttack, startCampaign, strike, upgradeCost } from '../src/dungeon/progression.ts';
 
 const args = Object.fromEntries(process.argv.slice(2).map(s => s.replace(/^--/, '').split('=')));
 if (args.growth) {
@@ -25,12 +27,25 @@ if (mode !== 'offline') { const { offlineSince: _offline, ...active } = p; p = a
 let steps = Number(args.steps ?? 0);
 if (!Number.isSafeInteger(steps) || steps < 0) throw new Error('Starting step balance must be a nonnegative integer');
 if (!p.hp) p = beginNextRun(p);
+const metrics = familiarMetrics(p,clock,taps,args.replay);
+const deadline = clock + Number(args.hours ?? Infinity) * 3600000;
+let nextWisp = args.wisps ? clock + wispDelay(random) : Infinity;
 const tick = 200;
 const goals = (args.runs ?? '3').split(',').map(Number);
 const away = Number(args.away ?? 900) * 1000;
 if (!['active','idle','offline'].includes(mode) || !['mixed','weapon','familiars'].includes(strategy) || !Number.isFinite(taps) || taps < 0 || taps > 100 || !Number.isFinite(stepsPerHour) || stepsPerHour < 0 || !Number.isFinite(away) || away <= 0 || goals.some(g=>!Number.isSafeInteger(g)||g<1)) throw new Error('Invalid simulation settings');
 
+const rotation = args.skills?.split(',');
+if (rotation?.some(id => !abilities[id])) throw Error('Unknown ability');
+const begin = clock;
+let firstUnlock;
+const enhancements = [];
 function shop() {
+  if (rotation) {
+    const level = levelProgress(p.xp).level;
+    const bar = [...new Set([...rotation,...Object.keys(abilities)])].filter(id=>abilities[id].level<=level).slice(0,5);
+    p = {...p, abilitySlots:bar};
+  }
   const priorities = (args.attributes ?? (strategy === 'familiars' ? 'familiarDamage,damage,haste' : 'damage,haste,autoRage,abilityPower')).split(',');
   while (pendingPoints(p)) {
     const stat = priorities.find(s => p.attributes[s] < 50);
@@ -41,15 +56,21 @@ function shop() {
   for (;;) {
     const price = upgradeCost(p);
     let best = 'weapon';
-    let score = Number(attackDamage(p)) * (taps + auto) / Number(price) * (strategy === 'weapon' ? 4 : 1);
+    let score = Number(attackDamage(p,clock)) * (taps + auto) / Number(price) * (strategy === 'weapon' ? 4 : 1);
     for (const f of familiars) {
       const state = p.familiars[f.id];
       const level = state?.level ?? 0;
-      const offer = familiarOffer(f, level, 1, p.essence);
+      const offer = familiarOffer(f, level, 1, p.essence, p.expeditions?.roster[f.id]?.rank);
       const dps = familiarStats(f, { level: 1, enhancements: state?.enhancements ?? [] },p.attributes.familiarDamage).dps;
       const weight = permanentPower(p.prestigeBonus) * (strategy === 'familiars' ? 4 : 1);
       if (offer.nextCost && weight*dps/Number(offer.nextCost) > score) {
         best = { familiar:f.id, quantity:1 }; score = weight*dps/Number(offer.nextCost);
+      }
+      if (level >= familiarEconomy.bladeLevel && !state.blade) {
+        const blade = {familiar:f.id,blade:true};
+        const armed = buyUpgrade({...p,essence:f.bladeCost},blade);
+        const gain = Number(attackDamage(armed,clock)-attackDamage(p,clock)) * (taps+auto) / Number(f.bladeCost);
+        if (gain > score) { best=blade; score=gain; }
       }
       const e = f.enhancements.find(e => e.level <= level && !state.enhancements.includes(e.level));
       if (e && weight*dps*level*(e.multiplier-1)/Number(e.cost) > score) {
@@ -58,25 +79,45 @@ function shop() {
     }
     const next = buyUpgrade(p,best);
     if (next === p) break;
+    if (best.enhancement) enhancements.push({id:best.familiar,level:best.enhancement,minutes:(clock-begin)/60000,dungeon:p.dungeonIndex+1});
+    if (best.familiar) metrics.purchase(best.familiar,p,next,clock);
     p = next;
   }
   for (const [slot,id] of p.abilitySlots.entries()) if (id && !p.autoCastBySlot[slot]) p = configureAutoCast(p,slot,'available');
 }
 
-for (const [runIndex, goal] of goals.entries()) {
+runs: for (const [runIndex, goal] of goals.entries()) {
   let nextAuto = clock + combatInterval(p,clock), nextTap = clock + 1000/taps, nextShop = clock;
   let startEnemy = clock, startFloor = clock, startDungeon = clock;
   const remainder = {};
   let kills = [], floors = [], levelTen;
   const runStart = clock;
+  const unlocks = [];
+  let lastLevel = 0;
+  function recordUnlocks() {
+    const level = levelProgress(p.xp).level;
+    for (let n=lastLevel+1;n<=level;n++) {
+      const ability=Object.values(abilities).find(a=>a.level===n);
+      if (n===2 || ability || autoCastSlots(n)>autoCastSlots(n-1))
+        unlocks.push({level:n,name:ability?.name ?? (n===2?'Attributes':'Auto '+autoCastSlots(n)),minutes:(clock-runStart)/60000,dungeon:p.dungeonIndex+1,floor:p.floorId});
+    }
+    lastLevel = level;
+  }
+  recordUnlocks();
+  let sources = {}, previousEarned = p.runEssence, previousSpent = p.runEssence-p.essence;
+  function credit(source,damage) { sources[source]=(sources[source]??0n)+damage; }
   function hit(action, autocast=false) {
     if (!p.hp || p.dungeonIndex >= goal) return;
     const move = resolveAttack(p,action,Math.floor(steps),clock,random,autocast);
     if (!move) return;
     steps -= move.spend;
     const result = strike(move.progress,move.damage,false,clock,random);
+    credit(typeof action==='object'?'familiars':action,result.damageDealt);
+    if (typeof action === 'object') metrics.damage(result.damageDealt);
     p = result.progress;
+    if (!p.hp) metrics.milestone('firstClear',p,clock);
     if (!result.defeated) return;
+    recordUnlocks();
     if (!levelTen && levelProgress(p.xp).level >= 10) levelTen={dungeon:p.dungeonIndex+1,floor:floors.length+1,minutes:(clock-runStart)/60000};
     kills.push({kind:result.defeated.kind,seconds:(clock-startEnemy)/1000});
     startEnemy = clock;
@@ -92,6 +133,7 @@ for (const [runIndex, goal] of goals.entries()) {
   }
   while (p.dungeonIndex < goal) {
     if (clock >= nextShop) { shop(); nextShop = clock + 5000; }
+    if (clock >= deadline || (args.untilDragon && p.familiars.dragon)) break runs;
     if (mode === 'offline') {
       let floor = Number(p.floorId);
       const result = simulateOffline(p, clock, clock + away, random, (kind, time) => {
@@ -102,11 +144,20 @@ for (const [runIndex, goal] of goals.entries()) {
           kills = [];
           startFloor = time;
         }
-      });
+      }, damage=>{ metrics.damage(damage); credit('familiars',BigInt(Math.round(damage))); });
+      const loss = result.progress.lifetime.damage-p.lifetime.damage;
+      credit('passive',loss);
       p = result.progress;
+      if (!p.hp && result.summary?.completed) metrics.milestone('firstClear',p,clock+result.summary.fighting);
       clock += away; steps += away*stepsPerHour/3600000;
+      recordUnlocks();
     } else {
       clock += tick;
+      if (clock >= nextWisp) {
+        if (random() < 0.8) p = catchWisp(p,rollWisp(random),clock,random);
+        nextWisp = clock + wispDelay(random);
+        recordUnlocks();
+      }
       steps += tick*stepsPerHour/3600000;
       if (clock >= nextAuto) { hit('auto'); nextAuto += combatInterval(p,clock); }
       while (clock >= nextTap) { hit('normal'); nextTap += 1000/taps; }
@@ -118,10 +169,25 @@ for (const [runIndex, goal] of goals.entries()) {
       if (skill) hit(skill,!!nextAutoCast(p,clock));
       if (steps>=1000 && args.ultimate !== 'never' && currentEncounter(p).enemy.kind === 'boss') hit('ultimate');
     }
+    if (p.prestigeUnlocked && firstUnlock === undefined) {
+      firstUnlock = (clock - begin) / 60_000;
+      console.log('Rebirth unlocked', firstUnlock, p.dungeonIndex + 1, p.floorId, p.pendingPrestige);
+      if (args.first === 'unlock') {
+        metrics.milestone('rebirth',p,clock);
+        break;
+      }
+    }
     if (!p.hp) {
-      console.log(JSON.stringify({run:p.lifetime.prestiges,dungeon:p.dungeonIndex+1,minutes:+((clock-startDungeon)/60000).toFixed(2),
+      if (p.dungeonIndex+1===goal && prestigeReward(p)) metrics.milestone('rebirth',p,clock);
+      if (mode==='offline') {
+        sources.auto=sources.passive-(sources.familiars??0n);
+        delete sources.passive;
+      }
+      console.log(JSON.stringify({sources, unlocked:unlocks.splice(0), enhancements:enhancements.splice(0),
+        elapsed:(clock-begin)/60000, earnedHere:p.runEssence-previousEarned,spentHere:p.runEssence-p.essence-previousSpent,run:p.lifetime.prestiges,dungeon:p.dungeonIndex+1,minutes:+((clock-startDungeon)/60000).toFixed(2),
         essence:p.runEssence,spent:p.runEssence-p.essence,infusions:p.weaponUpgrades,familiars:p.familiars,level:levelProgress(p.xp).level,
         levelTen,wall:floors.reduce((longest,f)=>!longest||f.seconds>longest.seconds?{floor:f.floor,seconds:f.seconds}:longest,null),echoes:prestigeReward(p),legacy:p.gear.prestigeLevel,floors},(_,v)=>typeof v==='bigint'?String(v):v));
+      sources={}; previousEarned=p.runEssence; previousSpent=p.runEssence-p.essence;
       startDungeon = clock; floors=[]; p=beginNextRun(p);
     }
   }
@@ -129,3 +195,4 @@ for (const [runIndex, goal] of goals.entries()) {
   if (reborn===p && runIndex < goals.length - 1) throw new Error('Reach the Rebirth unlock before starting a subsequent run');
   p=reborn; steps=0;
 }
+if (args.metrics) console.log(JSON.stringify({minutes:clock/60000,dungeon:p.dungeonIndex+1,...metrics.report(p)}));

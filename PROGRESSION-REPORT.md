@@ -1,5 +1,7 @@
 ﻿# Stridefall progression and equipment update
 
+> Historical playtest from before the Warrior overhaul. See [Warrior balance](WARRIOR-BALANCE.md) for current combat rules, HP, passive damage and simulation results.
+
 ## Run progression
 
 One autocast slot unlocks every ten character levels, up to five at level 50. Rebirth clears autocast assignments. Terminate spends all rage below 20% enemy health and has a ten-second base cooldown. Offline auto-attacks and familiar hits deal 10% of their normal damage, carrying fractional HP between hits and saves. Offline combat discards pending bleed and rage-surge ticks and spends no ability rage or walking charges.
@@ -14,14 +16,16 @@ Run `node scripts/simulate-legacy.mjs --seed=88 --trips=1` to model three evenly
 
 With `--trips=1` it spends points in Beacon, Impact, Aftershock and Prospector in that order. It claims completed missions once per session and sends guaranteed solo or two-familiar teams in descending XP order. It leaves expedition attribute points unspent. Omit the flag to skip expeditions and talents.
 
-| Seed | Talents and trips | Legacy 2 | Legacy 4 | Dragon bought | Legacy 9 available |
-|---|---|---|---|---|---|
-| 88 | Yes | D4 F8, day 1.67 | D11 F4, day 6.01 | Day 14.33 | D20 F10, day 29.33 |
-| 123 | Yes | D4 F8, day 1.34 | D11 F4, day 6.00 | Day 13.34 | D20 F10, day 27.34 |
-| 88 | No | D4 F8, day 1.67 | D11 F4, day 6.33 | Day 15.67 | D20 F10, day 35.34 |
-| 123 | No | D4 F10, day 1.67 | D11 F5, day 6.34 | Day 16.34 | D20 F10, day 34.67 |
+The following results use the new familiar economy. Dragon priority adds `--dragonFirst=1`, which buys the first Dragon as soon as the shop balance covers it. The infusion-first strategy keeps the original per-batch limit of one twelfth of the next infusion price.
 
-These runs predate the increase in Mastery support scaling and the three-minute wisp timer. The four simulations show when the player can rebirth for each level. A different rebirth schedule changes which dungeon coincides with the threshold. Players who optimize gear or check the board more frequently may progress faster.
+| Seed | Strategy | Legacy 2 | Legacy 4 | Dragon bought | Legacy 9 available |
+|---|---|---|---|---|---|
+| 88 | Dragon priority | D4 F8, day 2.00 | D11 F7, day 7.33 | Day 7.00 | D20 F10, day 28.01 |
+| 123 | Dragon priority | D4 F9, day 2.00 | D11 F7, day 7.00 | Day 6.67 | D20 F10, day 27.67 |
+| 88 | Infusions first | D4 F8, day 2.00 | D11 F6, day 7.33 | Day 9.33 | D20 F10, day 28.00 |
+| 123 | Infusions first | D4 F9, day 2.00 | D11 F7, day 7.00 | Day 9.33 | D20 F10, day 28.67 |
+
+See the [familiar economy report](FAMILIAR-ECONOMY.md) for first purchases, damage shares, guardian replays, and active play comparisons.
 
 ## Historical attribute comparison before the Dungeon 5 rebalance
 
@@ -91,13 +95,13 @@ The level 50 enhancement also unlocks a blade that adds 0.15% weapon damage per 
 | Familiar | Shop unlock Essence | Base DPS | Base interval, seconds |
 |---|---:|---:|---:|
 | Rat | 100 | 1 | 2 |
-| Wisp | 1,800 | 12 | 3 |
-| Skeleton | 43,000 | 140 | 4 |
-| Treant | 1,037,000 | 1,900 | 5 |
-| Golem | 25,000,000 | 30,000 | 8 |
-| Elemental | 42,000,000,000 | 6,000,000 | 4 |
-| Demon | 25,000,000,000,000 | 1,500,000,000 | 6 |
-| Dragon | 2,500,000,000,000,000 | 45,000,000,000 | 10 |
+| Wisp | 3,500 | 12 | 3 |
+| Skeleton | 150,000 | 180 | 4 |
+| Treant | 5,000,000 | 3,000 | 5 |
+| Golem | 150,000,000 | 60,000 | 8 |
+| Elemental | 5,000,000,000 | 1,200,000 | 4 |
+| Demon | 300,000,000,000 | 50,000,000 | 6 |
+| Dragon | 20,000,000,000,000 | 2,000,000,000 | 10 |
 
 ## Rebirth and Legacy
 

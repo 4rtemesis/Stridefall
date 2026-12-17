@@ -1,3 +1,4 @@
+import { accessLevel } from './balance.ts';
 import type { Progress } from './progression.ts';
 export const talents = {
   impact: ['Impact', 3, '+20% ultimate damage per point.'],
@@ -17,10 +18,10 @@ export const talents = {
 export type Talent = keyof typeof talents;
 export type Talents = Partial<Record<Talent, number>>;
 export const talentPoints = (p: Progress) =>
-  p.gear.prestigeLevel - Object.values(p.talents ?? {}).reduce((a, b) => a + b, 0);
+  accessLevel(p.gear) - Object.values(p.talents ?? {}).reduce((a, b) => a + b, 0);
 export function canLearn(p: Progress, id: Talent) {
   if (!talents[id] || talentPoints(p) <= 0 || (p.talents?.[id] ?? 0) >= talents[id][1]) return false;
   if (id === 'overflow') return p.talents?.impact === 3;
-  if (id === 'rhythm') return p.talents?.beacon === 2 && p.gear.prestigeLevel >= 2;
+  if (id === 'rhythm') return p.talents?.beacon === 2 && accessLevel(p.gear) >= 2;
   return true;
 }

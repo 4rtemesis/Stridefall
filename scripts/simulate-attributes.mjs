@@ -4,20 +4,20 @@ import { abilityReady, attributes, combatInterval, configureAutoCast, levelProgr
 
 // Each trial clears ten consecutive enemies, including the floor guardian.
 const early = {
-  dungeon: 1, floor: 4, level: 4, weapon: 2, points: 3, invested: {},
+  dungeon: 1, floor: 10, level: 10, weapon: 3, points: 1, invested: {},
   rotation: ['crush'], familiars: { rat: { level: 3, enhancements: [] } },
 };
-// Override the later scenario with --weapon=24 for shorter specialization runs.
-const weaponRank = Number(process.argv.find(arg => arg.startsWith('--weapon='))?.split('=')[1] ?? 14);
+// Use an infusion rank near Dungeon 5 prices. Override with --weapon=N.
+const weaponRank = Number(process.argv.find(arg => arg.startsWith('--weapon='))?.split('=')[1] ?? 39);
 if (!Number.isSafeInteger(weaponRank) || weaponRank < 0) throw new Error('Expected a non-negative integer weapon rank');
 const later = {
   dungeon: 5, floor: 3, level: 48, weapon: weaponRank, points: 10, invested: {},
-  rotation: ['rageSurge', 'execute', 'rupture', 'focus', 'keenEdge'],
+  rotation: ['rageSurge', 'execute', 'rupture', 'enrage', 'keenEdge'],
   familiars: { rat: { level: 25, enhancements: [10, 20] }, wisp: { level: 12, enhancements: [10] },
     skeleton: { level: 10, enhancements: [10] }, treant: { level: 1, enhancements: [] } },
 };
 const specialize = process.argv.includes('--specialize');
-const scenarios = specialize ? [25, 50].map(points => ({ ...later, level: 54, points })) : [early, later, { ...later, invested: { damage: 30, autoRage: 7 } }];
+const scenarios = specialize ? [25, 50].map(points => ({ ...later, level: 59, points })) : [early, later, { ...later, invested: { damage: 22, autoRage: 7 } }];
 const trials = specialize ? 16 : 64;
 const unattended = process.argv.includes('--idle');
 
@@ -43,11 +43,11 @@ function clearFloor(scenario, stat, seed) {
   let nextAuto = interval;
   let nextTick = 100;
   function attack(action, autoCast = false) {
-    if (progress.floorId !== String(floor)) return;
+    if (!progress.hp || progress.floorId !== String(floor)) return;
     const move = resolveAttack(progress, action, 0, now, random, autoCast);
     if (move) progress = strike(move.progress, move.damage, false, now, random).progress;
   }
-  while (progress.floorId === String(floor)) {
+  while (progress.hp && progress.floorId === String(floor)) {
     now = Math.min(nextAuto, nextTick);
     if (now === nextAuto) {
       attack('auto');

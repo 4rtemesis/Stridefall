@@ -43,7 +43,7 @@ const roundtrip = (p) => migrateCampaign(JSON.parse(serializeCampaign(p)));
 const pets = Object.fromEntries(familiars.map((f) => [f.id, { level: 1, enhancements: [] }]));
 const fresh = () =>
   refresh(
-    { ...startCampaign(1, 3000), familiars: pets, prestigeUnlocked: true, runEssence: 100000000n },
+    { ...startCampaign(1, 1000000), familiars: pets, prestigeUnlocked: true, runEssence: 100000000n },
     100,
     () => 0,
   );
@@ -89,7 +89,7 @@ test('specialists have equal budgets, separate capped traits and increasing XP c
   );
 });
 test('board saves deadline, duration and difficulty separately and replaces only expired offers', () => {
-  const locked = startCampaign(1, 800);
+  const locked = startCampaign(1, 100000);
   assert.equal(refresh(locked, 0), locked);
   const p = fresh(),
     b = p.expeditions;
@@ -180,8 +180,8 @@ test('rank 1 contributes fractional damage even on tiny hits and matches offline
   assert.equal(familiarCombatStats(p, 0).total, 1.05);
   assert.equal(resolveAttack(p, { familiarHits: { rat: 10 } }, 0, 0).damage, 21n);
   const sim = simulateOffline(p, 0, 60000, () => 0.99);
-  assert.equal(sim.summary.essence, 9n);
-  assert.equal(sim.progress.offlineDamageRemainder, 30);
+  assert.equal(sim.summary.essence, 93n);
+  assert.equal(sim.progress.offlineDamageRemainder, 0);
 });
 test('buff clocks start on claim and stack duration only, then reset on rebirth', () => {
   let p = fresh();
@@ -220,7 +220,7 @@ test('run buffs affect the intended attacks, XP and Essence and expire cleanly',
   assert.equal(hit('normal'), 2048n);
   assert.equal(hit('auto'), 1024n);
   assert.equal(hit('crush'), 15360n);
-  assert.equal(ultimateDamage(boost, 100), 1536000n);
+  assert.equal(ultimateDamage(boost, 100), 15360000n);
   assert.equal(familiarCombatStats(boost, 0).total, 1.5);
   assert.equal(strike(boost, 100n, false, 0).progress.essence, 150n);
   assert.equal(strike(boost, boost.hp, false, 0).defeated.xp, Math.round(currentEncounter(p).enemy.xp * 1.5));
@@ -231,7 +231,7 @@ test('run buffs affect the intended attacks, XP and Essence and expire cleanly',
     attributes: { ...p.attributes, haste: 20 },
     expeditionBuffs: { enlightenment: 5000 },
   };
-  assert.equal(combatAutoRage(enlightened, 0), 4.5);
+  assert.equal(combatAutoRage(enlightened, 0), 3.5);
   assert.equal(combatRageCapacity(enlightened, 0), 150);
   assert.equal(criticalChance(enlightened, 0), 6);
   assert.equal(resolveAttack(enlightened, 'auto', 0, 5000).progress.rage, 100);
@@ -254,11 +254,11 @@ test('offline splits two Haste windows and companion and Essence buffs without c
   // 3 autos before 4s, 3 before 8s, then 7. Ten Rat hits at 2s intervals.
   assert.equal(sim.progress.rage, 100);
   assert.deepEqual(sim.progress.cooldowns, {});
-  assert.equal(sim.progress.lifetime.damage, (3n * 512n + 3n * 384n + 7n * 256n + 6n + 5n + 3n + 14n) / 10n);
+  assert.equal(sim.progress.lifetime.damage, (3n * 512n + 3n * 384n + 7n * 256n + 6n + 4n + 3n + 14n));
   assert.ok(sim.summary.essence > sim.progress.lifetime.damage);
 });
 test('legacy slot migration, talent budgets, HP conversion and disenchanting preserve purchases', () => {
-  const p = { ...startCampaign(1, 100), balanceVersion: 15, dungeonIndex: 10 };
+  const p = { ...startCampaign(1, 100), balanceVersion: 15, gear: startGear(2), dungeonIndex: 10 };
   const e = currentEncounter(p).enemy;
   const saved = roundtrip({ ...p, hp: e.version15Hp / 2n });
   assert.equal(saved.hp, (e.hp + 1n) / 2n);
@@ -272,4 +272,19 @@ test('legacy slot migration, talent budgets, HP conversion and disenchanting pre
   const removed = changeGear(enchanted, 'disenchant', items[0].id);
   assert.equal(removed.runes.crimson, 10);
   assert.equal(changeGear(removed, 'disenchant', items[0].id), removed);
+});
+
+test('claiming expedition Essence updates potential Echoes once', () => {
+  const p = job(fresh(), 1, {kind:'essence', amount:100});
+  const result = claim(p, 1, 100, 400272775n);
+  assert.equal(result.runEssence, 500272775n);
+  assert.equal(result.pendingPrestige, 150);
+  assert.equal(claim(result, 1, 100, 400272775n), result);
+});
+
+test('saved scrap missions pay the boosted amount once',()=>{
+  const p=job(fresh());
+  const result=claim(p,1,100,0n);
+  assert.equal(result.gear.scraps-p.gear.scraps,15);
+  assert.equal(claim(result,1,100,0n),result);
 });

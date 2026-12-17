@@ -1,8 +1,8 @@
-import { combatBalance } from './balance.ts';
-import { equippedBonuses, setBalance } from './equipment.ts';
+import { combatBalance, exactEchoes, type Echoes } from './balance.ts';
+import { emptyFragments, fragmentRarities, type Fragments, equippedBonuses, setBalance } from './equipment.ts';
 import { familiars, type FamiliarHits } from './familiars.ts';
 import {
-  beginNextRun, perkRank, familiarHitDamage, familiarUnit, currentEncounter, abilities, activeSet, autoAttackInterval, combatAutoRage, combatRageCapacity, criticalChance, effectiveAttributes, levelProgress, prestigeReward,
+  beginNextRun, perkRank, familiarHitDamage, familiarUnit, currentEncounter, abilities, activeSet, autoAttackInterval, combatAutoRage, combatRageCapacity, criticalChance, critOdds, effectiveAttributes, levelProgress,
   resolveAttack, strike, type Attack, type Progress,
 } from './progression.ts';
 
@@ -18,14 +18,17 @@ export type OfflineSummary = {
   floorCleared: boolean;
   completed?: string;
   scraps: number;
+  fragments: Fragments;
   equipment: number;
   duplicates: number;
-  prestige: number;
+  prestige: Echoes;
 };
 
 // Sample a binomial in logarithmic time by splitting uniform rolls at their median
 // order statistic. That statistic has a beta distribution (two normalized gammas).
 function criticalHits(count: number, chance: number, random: () => number): number {
+  if (chance <= 0) return 0;
+  if (chance >= 1) return count;
   function gamma(shape: number) {
     const mean = shape - 1 / 3;
     const scale = 1 / Math.sqrt(9 * mean);
@@ -52,11 +55,15 @@ function criticalHits(count: number, chance: number, random: () => number): numb
     : middle + criticalHits(count - middle, (chance - split) / (1 - split), random);
 }
 
-export function simulateOffline(initial: Progress, start: number, end: number, random = Math.random, onDefeat?: (kind: 'ordinary' | 'guardian' | 'boss', time: number) => void) {
+export function simulateOffline(
+  initial: Progress, start: number, end: number, random = Math.random,
+  onDefeat?: (kind: 'ordinary' | 'guardian' | 'boss', time: number) => void,
+  onFamiliarDamage?: (damage: number) => void,
+) {
   let progress = end > start && (initial.bleeds.length || initial.rageSurge) ? { ...initial, bleeds: [], rageSurge: null } : initial;
   if (progress.offlineFloorCleared && currentEncounter(progress).enemy.kind === 'guardian') progress = beginNextRun(progress);
   const elapsed = Math.max(0, end - start);
-  const summary: OfflineSummary = { elapsed, fighting: 0, essence: 0n, xp: 0, enemies: 0, levels: 0, floors: 0, floorCleared: false, scraps: 0, equipment: 0, duplicates: 0, prestige: 0 };
+  const summary: OfflineSummary = { elapsed, fighting: 0, essence: 0n, xp: 0, enemies: 0, levels: 0, floors: 0, floorCleared: false, scraps: 0, fragments: emptyFragments(), equipment: 0, duplicates: 0, prestige: 0 };
   const rings = equippedBonuses(initial.gear).rings;
   const interval = autoAttackInterval(effectiveAttributes(initial, end).haste);
   // Integrate fractional attack progress across independent temporary Haste expirations.
@@ -95,6 +102,7 @@ export function simulateOffline(initial: Progress, start: number, end: number, r
     const move = resolveAttack(progress, action, 0, time, random);
     if (!move) return;
     const result = offlineStrike(move.progress, move.damage, time);
+    if (typeof action === 'object') onFamiliarDamage?.(Number(result.damageDealt));
     progress = result.progress;
     if (result.defeated) {
       summary.enemies++;
@@ -123,7 +131,7 @@ export function simulateOffline(initial: Progress, start: number, end: number, r
     const capacity = combatRageCapacity(progress, now);
     if (progress.rage > capacity) progress = { ...progress, rage: capacity };
     let staticUntil = Infinity;
-    for (const expires of [progress.focusUntil, progress.keenEdgeUntil, progress.sunder?.until ?? 0, progress.wisps.attributes ?? 0, ...Object.values(progress.expeditionBuffs ?? {})]) {
+    for (const expires of [progress.enrageUntil, progress.keenEdgeUntil, progress.sunder?.until ?? 0, progress.wisps.attributes ?? 0, ...Object.values(progress.expeditionBuffs ?? {})]) {
       if (expires > now) staticUntil = Math.min(staticUntil, expires - start);
     }
     const set = activeSet(progress);
@@ -155,8 +163,11 @@ export function simulateOffline(initial: Progress, start: number, end: number, r
       }
       if (low - time >= 1000) {
         const taps = countAt(low, interval) - autoHits;
-        const crits = criticalHits(taps, criticalChance(progress, now) / 100, random);
-        let damage = normalDamage * BigInt(taps - crits) + criticalDamage * BigInt(crits);
+        const { any, supercrit } = critOdds(criticalChance(progress, now));
+        // The low and high damage probes bracket either normal/crit or crit/supercrit.
+        const highHits = criticalHits(taps, supercrit || any, random);
+        const crits = any === 1 ? taps : highHits;
+        let damage = normalDamage * BigInt(taps - highHits) + criticalDamage * BigInt(highHits);
         autoHits += taps;
         let petUnits=BigInt(progress.familiarRemainder??0);
         attackers.forEach((attacker, index) => {
@@ -165,10 +176,13 @@ export function simulateOffline(initial: Progress, start: number, end: number, r
           attacker.hits += hits;
         });
         damage+=petUnits/familiarUnit;
-        progress = offlineStrike({
+        const batch = offlineStrike({
           ...progress, ...(petUnits || progress.familiarRemainder ? {familiarRemainder:Number(petUnits%familiarUnit)} : {}), rage: Math.min(capacity, progress.rage + taps * combatAutoRage(progress, now) + ((Number(perkRank(progress,'critical',now) >= 50) + Number(rings.has('well'))) * crits * 3)),
-          cleaveReady: progress.cleaveReady || (crits > 0 && levelProgress(progress.xp).level >= abilities.cleave.level),
-        }, damage, start + low).progress;
+          exploitReady: progress.exploitReady || (crits > 0 && levelProgress(progress.xp).level >= abilities.exploit.level),
+        }, damage, start + low);
+        // Simulation telemetry only. Attribute a mixed batch by its pre-rounding damage shares.
+        if (onFamiliarDamage && damage) onFamiliarDamage(Number(batch.damageDealt) * Number(petUnits / familiarUnit) / Number(damage));
+        progress = batch.progress;
         summary.fighting = low;
         continue;
       }
@@ -192,8 +206,9 @@ export function simulateOffline(initial: Progress, start: number, end: number, r
   const finalCapacity = combatRageCapacity(progress, end);
   if (progress.rage > finalCapacity) progress = { ...progress, rage: finalCapacity };
   summary.essence = progress.essence - initial.essence;
+  for (const rarity of fragmentRarities) summary.fragments[rarity] = progress.gear.fragments[rarity] - initial.gear.fragments[rarity];
   summary.scraps = progress.gear.scraps - initial.gear.scraps;
-  summary.prestige = prestigeReward(progress) - prestigeReward(initial);
+  summary.prestige = exactEchoes(BigInt(progress.pendingPrestige) - BigInt(initial.pendingPrestige));
   summary.xp = progress.xp - initial.xp;
   summary.levels = levelProgress(progress.xp).level - levelProgress(initial.xp).level;
   summary.floorCleared = summary.floors > 0;

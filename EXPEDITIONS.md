@@ -2,23 +2,22 @@
 
 ## Progression
 
-Legacy is the in-game name for prestige. Rebirth banks Echoes. The campaign now has 30 named dungeons. See the [intermittent play results](PROGRESSION-REPORT.md#intermittent-play) for the session schedule, commands and timings.
+Rebirth unlocks permanently at 100 potential Echoes. Each banked Echo adds 1% damage. Legacy unlocks features at banked milestones without consuming Echoes. See the [balance report and full milestone table](ECHO-BALANCE.md).
 
 | Legacy | Banked Echoes | Unlock |
 |---|---:|---|
 | 0 | 0 | Warrior and four armor slots |
-| 1 | 10 | First ring |
-| 2 | 100 | Enchanting, disenchanting, rune matching and Stride Shards |
-| 3 | 800 | Second ring |
-| 4 | 3,000 | Familiar Expeditions |
-| 5–8 | 12,000 / 36,000 / 84,000 / 168,000 | One more talent point per level |
-| 9–10 | 294,000 / 384,000 | One more talent point per level |
+| 1 | 1,000 | First ring |
+| 2 | 10,000 | Enchanting, disenchanting, rune matching and Stride Shards |
+| 3 | 100,000 | Second ring |
+| 4 | 1,000,000 | Familiar Expeditions |
+| 5–10 | See balance report | One more talent point per level. Further gameplay features are planned. |
 
 The inventory has one ring filter for both slots. The Enchant menu handles rune matching, recipes, applying enchantments and removing them. Disenchanting refunds half of each dust cost rounded down. Legacy stat enchantments have no dust refund. Replacing an enchantment directly forfeits the refund.
 
 ### Permanent talents
 
-Open Rebirth to spend points. Available points equal banked Legacy level minus ranks purchased. Moving from 2 to 3 with two points spent leaves one point. Reaching several levels together grants each point. Repeating a level grants none. Choices persist and there is no talent reset in this pass.
+Open Rebirth to spend points. Available points equal the higher of current and protected Legacy levels minus ranks purchased. Moving from 2 to 3 with two points spent leaves one point. Reaching several levels together grants each point. Repeating a level grants none. Choices persist and there is no talent reset in this pass.
 
 | Talent | Ranks | Effect per rank |
 |---|---:|---|
@@ -28,7 +27,7 @@ Open Rebirth to spend points. Available points equal banked Legacy level minus r
 | Beacon | 2 | −5% wisp wait time from the new 150–210 second base |
 | Rhythm | 2 | Requires Beacon 2 and enchanting. +10% time-based Stride Shard income from purchase onward. Walking still earns one per 2,000 steps. |
 
-These branches cost 11 points in total. At Legacy 9 the player still has a choice of specializations. All ranks become affordable at 11. Reserved classes, systems and equipment slots remain outside the unlock list.
+These branches cost 11 points in total. At Legacy 9 the player still has a choice of specializations. New progression stops at 10, so at least one rank remains unpurchased.
 
 ## Dispatch
 
@@ -92,10 +91,10 @@ Offline combat splits elapsed time at buff expirations, retains reduced damage a
 
 ## Saves and tuning
 
-Version 16 preserves equipment, banked progression and remaining enemy HP proportion. Existing second-ring access at Legacy 2 is retained. Existing players receive the talent budget for their banked level. The board initializes at Legacy 4. The campaign save holds offers, deadlines, teams, outcomes, ranks, allocations, timers and talent purchases. Claims remove the trip and credit rewards in one transaction, including the separate shard ledger.
+Version 18 recalculates Legacy and protects prior unlocks and talent budgets. Version 16 preserves equipment, banked progression and remaining enemy HP proportion. Existing second-ring access at Legacy 2 is retained. Existing players receive the talent budget for their banked level. The board initializes at Legacy 4. The campaign save holds offers, deadlines, teams, outcomes, ranks, allocations, timers and talent purchases. Claims remove the trip and credit rewards in one transaction, including the separate shard ledger.
 
 Rebirth resets combat levels, enhancements and active buffs. It retains trips, unclaimed rewards, Proficiency, allocations and talents. Familiars must be purchased again for new dispatches. The Trips and Roster indicators flag rewards and spare points.
 
 Tune expeditionRules, natural, templates and buffs in [expeditions.ts](src/dungeon/expeditions.ts). Talent ranks and prerequisites live in [talents.ts](src/dungeon/talents.ts). See [balance.ts](src/dungeon/balance.ts) for Echoes and defense, [definition.ts](src/dungeon/definition.ts) for encounter scaling and [wisps.ts](src/dungeon/wisps.ts) for spawn timing.
 
-Watch the jump from Legacy 7 to 8, which took roughly five days with trips. Optimizing teams, banking buffs for bosses or holding Essence rewards until infusion prices rise may shorten the climb. Proficiency XP scales faster than resource payouts, so repeat players may cap favorite familiars ahead of the rest. The timing estimates cover two seeds per strategy through Legacy 9. Dungeons 21–30 still need longer playtesting.
+The timings in the original expedition playtest predate the Warrior HP overhaul. Optimizing teams, banking buffs for bosses or holding Essence rewards until infusion prices rise may shorten the climb. Proficiency XP scales faster than resource payouts, so repeat players may cap favorite familiars ahead of the rest. The timing estimates cover two seeds per strategy through Legacy 9. Dungeons 21–30 still need longer playtesting.

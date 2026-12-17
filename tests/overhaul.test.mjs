@@ -9,15 +9,15 @@ import { echoesFor, abilityCost, ascend, configureAutoCast, criticalChance, curr
 function fighter(stat, points, extra = {}) {
   const p = startCampaign();
   return { ...p, xp: 1e8, rage: 100, hp: 1_000_000n, weaponUpgrades: 10,
-    abilitySlots: ['crush', 'focus', 'rageSurge', 'rupture', 'execute'],
+    abilitySlots: ['crush', 'enrage', 'rageSurge', 'rupture', 'execute'],
     familiars: { rat: { level: 2, enhancements: [] } }, attributes: { ...p.attributes, [stat]: points }, ...extra };
 }
 const hit = (p, action, crit = false) => resolveAttack(p, action, 0, 1000, () => crit ? 0 : 0.999);
 
 test('Echo rewards use total run earnings and slot unlocks survive successive resets', () => {
-  for (let index = 0; index < 30; index++) {
+  for (let index = 0; index <= 10; index++) {
     assert.equal(prestigeLevel(prestigeThreshold(index)), index);
-    if (index) assert.equal(prestigeLevel(prestigeThreshold(index) - 1), index - 1);
+    if (index) assert.equal(prestigeLevel(BigInt(prestigeThreshold(index)) - 1n), index - 1);
   }
   let p = startCampaign();
   for (let i=1;i<=3;i++) {
@@ -48,7 +48,7 @@ test('two ring slots share a unique pool and enchanting opens at Legacy 2', () =
     assert.equal(Object.values(gear.equipped).filter(id=>id===ring.id).length,1);
     assert.ok(craft(gear,{slot:'ring',rarity:'common'},()=>0).id !== ring.id);
   }
-  for(const item of items.filter(i=>!i.ring && i.rarity!=='common')) assert.ok(Math.abs(Object.values(item.stats).reduce((sum,v)=>sum+v,0)-({helmet:1,boots:1,legguards:2,chestguard:3}[item.slot])*({uncommon:1.8,rare:3.06,epic:4.896}[item.rarity]))<1e-10);
+  for(const item of items.filter(i=>!i.ring && i.rarity!=='common')) assert.ok(Math.abs(Object.values(item.stats).reduce((sum,v)=>sum+v,0)-({helmet:3,boots:2,legguards:4,chestguard:6}[item.slot])*({uncommon:1.8,rare:3.06,epic:4.896}[item.rarity]))<1e-10);
 });
 
 test('version 13 migrates currencies, purchases, level, remaining HP and ownership exactly once', () => {
@@ -94,14 +94,14 @@ test('all seven specializations respond to manual investment at both thresholds'
   const pets = { familiarHits: { rat: 4 } };
   assert.ok(hit(fighter('familiarDamage', 25, { encounterId: '10' }), pets).damage > hit(fighter('familiarDamage', 25), pets).damage);
   assert.ok(hit(fighter('familiarDamage', 50), 'normal', true).damage > 2048n);
-  assert.equal(hit(fighter('abilityPower', 25), 'focus').progress.cooldowns.focus, 55000);
+  assert.equal(hit(fighter('abilityPower', 25), 'enrage').progress.cooldowns.enrage, 28000);
   assert.equal(hit(fighter('abilityPower', 50), 'crush').damage, 79872n);
   const gear = startGear(5);
   const id = 'epic/helmet/assassin';
   const equipped = changeGear(collect(gear, { id, scraps: 0 }), 'equip', id);
   const near = fighter('critical', 24, { gear: equipped });
-  assert.equal(hit(near, 'normal', true).damage, 12290n);
-  assert.equal(criticalChance({ ...near, keenEdgeUntil: 2000, keenPower: 20 }, 1000), 100);
+  assert.equal(hit(near, 'normal', true).damage, 17410n);
+  assert.equal(criticalChance({ ...near, keenEdgeUntil: 2000, keenPower: 20 }, 1000), 232);
 });
 
 test('offline results are identical with and without configured auto-casts', () => {

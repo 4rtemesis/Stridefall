@@ -1,3 +1,4 @@
+import { scrapReward } from '../dungeon/balance';
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -43,8 +44,10 @@ const reward = (r: Reward) => {
       return r.amount + ' ' + r.color + ' dust';
     case 'xp':
       return '+' + r.amount + ' bonus Proficiency XP';
+    case 'scraps':
+      return scrapReward(r.amount) + ' scraps';
     default:
-      return r.amount + ' ' + (r.kind === 'aether' ? 'Aether' : 'scraps');
+      return r.amount + ' Aether';
   }
 };
 function Button({ label, run, disabled = false }: { label: string; run: () => void; disabled?: boolean }) {
