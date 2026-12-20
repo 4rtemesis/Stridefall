@@ -77,7 +77,7 @@ test('specialists have equal budgets, separate capped traits and increasing XP c
   for (let i = 1; i < 20; i++) assert.ok(xpNeeded(i) > xpNeeded(i - 1));
   const p = fresh();
   p.expeditions.roster.rat = award(undefined, 9999999);
-  assert.equal(p.expeditions.roster.rat.rank, 20);
+  assert.ok(p.expeditions.roster.rat.rank > 20);
   assert.equal(unspent(p.expeditions.roster.rat), 10);
   assert.equal(allocate(p, 'rat', 'Stealth'), p);
   let next = p;
@@ -89,7 +89,7 @@ test('specialists have equal budgets, separate capped traits and increasing XP c
   );
 });
 test('board saves deadline, duration and difficulty separately and replaces only expired offers', () => {
-  const locked = startCampaign(1, 100000);
+  const locked = startCampaign(1, 0);
   assert.equal(refresh(locked, 0), locked);
   const p = fresh(),
     b = p.expeditions;
@@ -160,19 +160,19 @@ test('rebirth keeps jobs and training, locks combat purchases, and frees a retur
   assert.equal(next.expeditions.roster.rat.rank, 1);
   assert.equal(next.expeditions.jobs.length, 1);
 });
-test('discounts exclude unlocks and enhancements, and Max respects the actual discounted price', () => {
+test('Proficiency leaves unlock, level and enhancement costs unchanged', () => {
   const rat = familiars[0],
     p = fresh();
   p.expeditions.roster.rat = award(undefined, 9999999);
   assert.equal(familiarOffer(rat, 0, 1, 100n, 20).cost, 100n);
-  assert.equal(familiarOffer(rat, 0, 10, 100n, 20).cost, 100n + ((rat.totals[10] - 100n) * 8n) / 10n);
+  assert.equal(familiarOffer(rat, 0, 10, 100n, 20).cost, rat.totals[10]);
   const offer = familiarOffer(rat, 1, 10, 99999n, 20);
   assert.equal(familiarOffer(rat, 1, 'max', offer.cost - 1n, 20).count, 8);
   const next = buyUpgrade({ ...p, essence: offer.cost }, { familiar: 'rat', quantity: 'max' });
   assert.equal(next.essence, 0n);
   assert.equal(next.familiars.rat.level, 10);
   const price = rat.enhancements[0].cost;
-  assert.equal(buyUpgrade({ ...next, essence: price }, { familiar: 'rat', enhancement: 10 }).essence, 0n);
+  assert.equal(buyUpgrade({ ...next, essence: price }, { familiar: 'rat', enhancement: 5 }).essence, 0n);
 });
 test('rank 1 contributes fractional damage even on tiny hits and matches offline totals', () => {
   const p = { ...fresh(), prestigeBonus: 0, hp: 99999n, familiars: { rat: pets.rat } };
@@ -232,7 +232,7 @@ test('run buffs affect the intended attacks, XP and Essence and expire cleanly',
     expeditionBuffs: { enlightenment: 5000 },
   };
   assert.equal(combatAutoRage(enlightened, 0), 3.5);
-  assert.equal(combatRageCapacity(enlightened, 0), 150);
+  assert.equal(combatRageCapacity(enlightened, 0), 125);
   assert.equal(criticalChance(enlightened, 0), 6);
   assert.equal(resolveAttack(enlightened, 'auto', 0, 5000).progress.rage, 100);
   assert.equal(combatAutoRage(enlightened, 5000), 1);
@@ -278,7 +278,7 @@ test('claiming expedition Essence updates potential Echoes once', () => {
   const p = job(fresh(), 1, {kind:'essence', amount:100});
   const result = claim(p, 1, 100, 400272775n);
   assert.equal(result.runEssence, 500272775n);
-  assert.equal(result.pendingPrestige, 150);
+  assert.equal(result.pendingPrestige, 219);
   assert.equal(claim(result, 1, 100, 400272775n), result);
 });
 

@@ -7,9 +7,9 @@ export const combatBalance = {
   baseAutoRage: 1,
   autoRagePerLevel: 0.5,
   baseRageCapacity: 100,
-  rageCapacityPerPoint: 10,
+  rageCapacityPerPoint: 5,
   familiarDamagePercentPerPoint: 10,
-  abilityPowerPercentPerPoint: 10,
+  abilityPowerPercentPerPoint: 5,
   criticalMultiplier: 10,
   baseCriticalChance: 1,
   keenEdgeCritBonus: 10,
@@ -19,10 +19,7 @@ export const combatBalance = {
 export const stepsPerCharge = 1000;
 
 export const weaponBalance = {
-  earlyPrices: [200n, 1500n],
-  laterBasePrice: 18_500n,
-  lateRank: 8,
-  lateCostGrowth: { numerator: 49n, denominator: 20n },
+  infusionGrowth: { numerator: 53n, denominator: 20n },
 };
 
 export const familiarEconomy = {
@@ -36,9 +33,9 @@ export const familiarEconomy = {
     demon:     { unlockCost: 300_000_000_000n,    baseDps: 50_000_000 },
     dragon:    { unlockCost: 20_000_000_000_000n, baseDps: 2_000_000_000 },
   },
-  bladeLevel: 50,
+  bladeLevel: 100,
   bladePercentPerLevel: 0.15,
-  enhancementInvestmentPercent: 100n,
+  lateLevelCostGrowth: { numerator: 11n, denominator: 10n },
   levelCostGrowth: { numerator: 23n, denominator: 20n },
 };
 

@@ -4,7 +4,7 @@ import type { FamiliarId } from './familiars';
 import { canLearn, type Talent } from './talents';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { simulateOffline } from './offline';
-import { addFragments, emptyFragments, attributeIds, changeGear, craft, enchantingLevel, markGearSeen, salvageSelected, type SalvageSelection, type CraftTarget, type GearAction } from './equipment';
+import { convertFragments, portraits, type Portrait, type FragmentTier, equippedBonuses, addFragments, emptyFragments, attributeIds, changeGear, craft, enchantingLevel, markGearSeen, salvageSelected, type SalvageSelection, type CraftTarget, type GearAction } from './equipment';
 import { colors, emptyDust, newBoard, puzzleMove, puzzleMoves, stepsPerAttempt, type Color } from './runes';
 import type { Wisp } from './wisps';
 import { settleRuneCharge, runeWallet, readAvailableCharge, resetRunSteps, spendCharge, withLedgerTransaction } from '../steps/ledger';
@@ -183,6 +183,7 @@ export function equipmentAction(provider: string, action: GearAction, id: string
     const gear = changeGear(current.gear, action, id);
     if (gear === current.gear) return current;
     const next = { ...current, gear };
+    if (!equippedBonuses(gear).effects.flurry) next.flurryStacks = 0;
     if (activeSet(current) !== activeSet(next)) {
       next.commanderTaps = 0;
       next.critStreak = 0;
@@ -200,9 +201,21 @@ export function salvageEquipment(provider: string, selection: SalvageSelection) 
   });
 }
 
-export function craftEquipment(provider: string, target: CraftTarget) {
+export function selectPortrait(provider: string, portrait: Portrait) {
+  return update(provider, p => portraits.includes(portrait) ? { ...p, gear: { ...p.gear, portrait } } : p);
+}
+
+export function convertEquipmentFragments(provider: string, tier: FragmentTier, count: number, revision: number) {
+  return update(provider, p => {
+    const gear = convertFragments(p.gear, tier, count, revision);
+    return gear === p.gear ? p : { ...p, gear };
+  });
+}
+
+export function craftEquipment(provider: string, target: CraftTarget, revision: number) {
   return withLedgerTransaction(async db => {
     const current = await load(db, provider);
+    if (revision !== (current.gear.forgeRevision ?? 0)) return { progress: current, id: undefined };
     const result = craft(current.gear, target);
     const progress = { ...current, gear: result.gear };
     if (result.id) await save(db, provider, progress);

@@ -1,5 +1,5 @@
 import { Expeditions, Proficiency, timeLeft } from '../components/Expeditions';
-import { buffs as expeditionEffects, buffDescription, buffValue, expeditionLevel, unspent, type Buff, type Roster } from '../dungeon/expeditions';
+import { buffs as expeditionEffects, buffDescription, expeditionLevel, unspent, type Buff, type Roster } from '../dungeon/expeditions';
 import { canLearn, talentPoints, talents, type Talent } from '../dungeon/talents';
 import { memo, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Alert, Animated, AppState, BackHandler, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
@@ -12,11 +12,11 @@ import type { OfflineSummary } from '../dungeon/offline';
 import { stepsPerAttempt } from '../dungeon/runes';
 import { RunePanel } from '../components/RunePanel';
 import { EquipmentPanel, FragmentLine, LootPrompt } from '../components/EquipmentPanel';
-import { fragmentRarities, title, attributeIds, enchantingLevel, equippedBonuses, type CraftTarget, type GearAction, type SalvageSelection } from '../dungeon/equipment';
+import { fragmentRarities, title, enchantingLevel, type CraftTarget, type GearAction, type SalvageSelection } from '../dungeon/equipment';
 import { attributeBonus, rollWisp, wispBalance, wispDelay, wisps, type Wisp } from '../dungeon/wisps';
 import { accessLevel, addEchoes, autoCastLevel, familiarEconomy, echoPowerUnits, legacyThresholds, type Echoes, prestigeLevel, prestigeThreshold, prestigeBalance, stepsPerCharge, ultimateWallet } from '../dungeon/balance';
-import { attributeUnlock, autoAttackInterval, combatAutoRage, criticalMultiplier, masteryMultiplier, specialization, abilities, abilityBuffEndsAt, abilityCost, abilityDescription, activeSet, beastmasterActive, combatInterval, combatRageCapacity, abilityOptions, abilityReady, familiarCombatStats, attackDamage, attributeCap, attributes, autoCastSlots, criticalChance, currentEncounter, resolveAttack, levelProgress, nextAutoCast, pendingPoints, rageCapacity, upgradeCost, type Ability, type Attribute, type AutoCastMode, type Progress, type Upgrade } from '../dungeon/progression';
-import { expeditionAction, learnTalent, type ExpeditionAction, startPuzzle, moveRune, transmute, acknowledgeTutorial, acknowledgeEquipment, attack, collectWisp, craftEquipment, salvageEquipment, dismissAbility, equipmentAction, loadDungeon, pauseDungeon, prestigeDungeon, purchaseUpgrade, replayDungeon, resetAttributes, resetDungeon, setFamiliarQuantity, setAbilitySlot, setAutoCast, spendAttribute, type CombatAction } from '../dungeon/save';
+import { attributeUnlock, autoAttackInterval, combatAutoRage, criticalMultiplier, masteryMultiplier, abilities, abilityBuffEndsAt, abilityCost, abilityDescription, activeSet, beastmasterActive, combatInterval, combatRageCapacity, abilityOptions, abilityReady, familiarCombatStats, attackDamage, autoCastSlots, criticalChance, currentEncounter, resolveAttack, levelProgress, nextAutoCast, pendingPoints, rageCapacity, upgradeCost, type Ability, type Attribute, type AutoCastMode, type Progress, type Upgrade } from '../dungeon/progression';
+import { expeditionAction, learnTalent, type ExpeditionAction, startPuzzle, moveRune, transmute, acknowledgeTutorial, acknowledgeEquipment, attack, collectWisp, convertEquipmentFragments, selectPortrait, craftEquipment, salvageEquipment, dismissAbility, equipmentAction, loadDungeon, pauseDungeon, prestigeDungeon, purchaseUpgrade, replayDungeon, resetAttributes, resetDungeon, setFamiliarQuantity, setAbilitySlot, setAutoCast, spendAttribute, type CombatAction } from '../dungeon/save';
 import { healthConnect } from '../steps/healthConnect';
 import { createMockStepProvider } from '../steps/mock';
 import { getRuneCharge, getLifetimeSteps } from '../steps/ledger';
@@ -45,7 +45,6 @@ function attributeEffect(attribute: Attribute, rank: number, progress: Progress,
     case 'familiarDamage': return `${100 + familiarDamageBonus(rank)}%`;
     case 'abilityPower': return `${formatValue(masteryMultiplier(rank))}×`;
     case 'autoRage': return `${formatValue(combatAutoRage(progress, now))}/hit`;
-    case 'maxRage': return formatValue(rageCapacity(rank));
   }
 }
 
@@ -127,10 +126,10 @@ function flashImpact(phase: Animated.Value, duration = combatImpactDuration) {
 const damageDuration = 500;
 const rewardDuration = 3000;
 const roadmap = [
-  'Warrior and four starting slots', 'First ring slot',
+  'Warrior and four starting slots', 'First ring slot and Familiar Expeditions',
   'Enchanting, disenchanting and Stride Shards · Wizard (planned)',
-  'Second ring slot', 'Familiar Expeditions · Rogue (planned)',
-  'Stronghold Defence (planned)', 'Trinket slot (planned)', 'Trials (planned)',
+  'Second ring slot', 'Rogue (planned)',
+  'Bastion (planned)', 'Trinket slot (planned)', 'Trials (planned)',
   'Necklace slot (planned)', 'Ancestral Shrine (planned)', 'Hero Classes (planned)',
 ];
 
@@ -235,7 +234,6 @@ export default function DungeonScreen() {
   const [weaponDetailsOpen, setWeaponDetailsOpen] = useState(false);
   const [clock, setClock] = useState(Date.now);
   const [foreground, setForeground] = useState(AppState.currentState === 'active' || AppState.currentState == null);
-  const [attributesOpen, setAttributesOpen] = useState(false);
   const [attributeError, setAttributeError] = useState(false);
   const syncPending = useRef<Promise<StepSnapshot> | null>(null);
   const [prestigeOpen, setPrestigeOpen] = useState(false);
@@ -437,11 +435,12 @@ export default function DungeonScreen() {
     }
   }
 
-  async function handleCraft(target: CraftTarget) {
+  async function handleCraft(target: CraftTarget, revision: number) {
     setGearError('');
     try {
-      const result = await craftEquipment(provider.id, target);
+      const result = await craftEquipment(provider.id, target, revision);
       setProgress(result.progress);
+      if (!result.id) setGearError('Crafting unavailable. Check the updated inventory and balances.');
       return result.id;
     } catch {
       setGearError('Could not craft equipment.');
@@ -602,7 +601,6 @@ export default function DungeonScreen() {
   const shownRage = Math.min(progress?.rage ?? 0, rageCap);
   const points = progress ? pendingPoints(progress) : 0;
   const interval = progress ? combatInterval(progress, clock) : 2000;
-  const enlightenment=progress?buffValue(progress,'enlightenment',clock):0;
   const bonusRank = progress ? attributeBonus(progress.wisps, clock) : 0;
   const battling = foreground && !!progress?.hp && !prestigeOpen && !restoring;
   const hasFamiliars = !!progress && Object.keys(progress.familiars).length > 0;
@@ -746,12 +744,11 @@ export default function DungeonScreen() {
     return (offer.count > 0 && offer.cost <= progress.essence) || familiar.enhancements.some(({ level, cost }) =>
       !!state && state.level >= level && !state.enhancements.includes(level) && cost <= progress.essence);
   }));
-  const gearStats = progress ? equippedBonuses(progress.gear).stats : null;
   const offlineCombat = offline?.combat;
   const familiarDps = progress && (statsOpen || shopOpen) ? familiarCombatStats(progress, clock) : null;
   const { charges, partialSteps } = ultimateWallet(stepBalance);
   const ultimateReady = battling && charges > 0 && !shopOpen && !abilitiesOpen && !equipmentOpen
-    && !statsOpen && !attributesOpen && !tripsOpen && !runeOpen && !offline;
+    && !statsOpen && !tripsOpen && !runeOpen && !offline;
   function finishTutorial(id: string) {
     if (progress && !progress.tutorials.includes(id)) {
       void acknowledgeTutorial(provider.id, id).then(setProgress).catch(() => setMessage('Could not save tutorial.'));
@@ -759,15 +756,18 @@ export default function DungeonScreen() {
   }
   function visitEquipment(itemId?: string) {
     setInspectionId(itemId);
+    setGearError('');
+    setAttributeError(false);
+    if (!itemId && points) finishTutorial('attributes');
     if (progress?.gear.firstGuardian) finishTutorial('equipment');
     openEquipment(true);
   }
   const tutorial = progress && level.level === 1 && !progress.tutorials.includes('combat') && !progress.seenAbilities.includes('crush')
     ? { id: 'combat', text: 'Tap to attack. Taps and automatic attacks build rage. Spend 20 rage on Crush.' }
     : progress && level.level >= attributeUnlock && points > 0 && !progress.tutorials.includes('attributes')
-    ? { id: 'attributes', text: 'Tap your level to spend your first attribute point.' }
+    ? { id: 'attributes', text: 'Open Character to spend your first attribute point.' }
     : progress?.gear.firstGuardian && !progress.tutorials.includes('equipment')
-    ? { id: 'equipment', text: 'Open Equipment to see armor and crafting materials.' }
+    ? { id: 'equipment', text: 'Open Character and Inventory to manage armor and crafting.' }
     : progress && level.level >= autoCastLevel && !progress.tutorials.includes('autoCast')
       ? { id: 'autoCast', text: 'Open Abilities to set up Auto-Cast for a hotbar slot.' } : null;
   const bonus = progress?.prestigeUnlocked ? progress.pendingPrestige : 0;
@@ -851,7 +851,22 @@ export default function DungeonScreen() {
         start={async () => { const next = await startPuzzle(provider.id, progress.gear.sequence); setProgress(next); if (next.gear.sequence > progress.gear.sequence) setRuneChargeUnits(value => Math.max(0, value - stepsPerAttempt)); await synchronize(); }}
         move={async (a,b) => { const puzzle = progress.gear.puzzle; if (puzzle) setProgress(await moveRune(provider.id, puzzle.id, puzzle.moves, a,b)); }}
         exchange={async (from,to) => setProgress(await transmute(provider.id, from,to))} />}
-      {progress && equipmentOpen && !runeOpen && <EquipmentPanel shards={shards} onSalvage={handleSalvage} initialItem={inspectionId} onRunes={() => openRunes(true)} gear={progress.gear} message={gearError} act={handleGear} onCraft={handleCraft} close={closeEquipment} />}
+      {progress && equipmentOpen && !runeOpen && <EquipmentPanel shards={shards} onSalvage={handleSalvage} initialItem={inspectionId} onRunes={() => openRunes(true)}
+        p={progress} clock={clock} effect={attributeEffect} attributeError={attributeError}
+        allocate={allocate} reset={() => confirmRespec(progress)}
+        pick={async id => {
+          setGearError('');
+          try { setProgress(await selectPortrait(provider.id, id)); }
+          catch { setGearError('Could not save the portrait.'); }
+        }}
+        convert={async (tier, count, revision) => {
+          setGearError('');
+          try {
+            const next = await convertEquipmentFragments(provider.id, tier, count, revision);
+            setProgress(next);
+            if ((next.gear.forgeRevision ?? 0) === revision) setGearError('Conversion unavailable. Check your balances.');
+          } catch { setGearError('Could not convert fragments.'); }
+        }} message={gearError} act={handleGear} onCraft={handleCraft} close={closeEquipment} />}
       <EffectTicks active={battling} nextTick={bleedTick} run={run} onTick={() => fight('bleed')} />
       <EffectTicks active={battling} nextTick={rageTick} run={run} onTick={() => fight('rageTick')} />
       <Pressable
@@ -880,7 +895,7 @@ export default function DungeonScreen() {
                 <FragmentLine fragments={progress.gear.fragments} />
                 <Text numberOfLines={1} adjustsFontSizeToFit style={styles.stat} accessibilityLabel={`Scraps ${formatValue(progress.gear.scraps)}`}>{'\u2699\uFE0E'} {formatValue(progress.gear.scraps)}</Text>
                 <View style={styles.equipmentTools}>
-                  <MenuAction kind="equipment" label="Open equipment" expanded={equipmentOpen} onPress={() => visitEquipment()} />
+                  <MenuAction kind="equipment" label="Open Character and Inventory" expanded={equipmentOpen} onPress={() => visitEquipment()} />
                   {shardsUnlocked && <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.stat, styles.shards]}
                     accessibilityLabel={`Stride Shards ${shards}`}>◈ {formatValue(shards)}</Text>}
                 </View>
@@ -888,13 +903,13 @@ export default function DungeonScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Level ${level.level}, ${points} attribute points available`}
-                accessibilityHint="Open attributes"
-                onPress={() => { setAttributeError(false); if (level.level >= attributeUnlock) finishTutorial('attributes'); setAttributesOpen(true); }}
+                accessibilityHint="Open Character to spend points"
+                onPress={() => visitEquipment()}
                 style={styles.levelBlock}
               >
                 <View style={styles.levelHeading}>
                   <Text style={styles.stat}>Level {level.level}</Text>
-                  {points > 0 && <Text accessibilityLiveRegion="polite" style={styles.levelTip}>LEVEL UP</Text>}
+                  {points > 0 && <Text accessibilityLiveRegion="polite" style={styles.levelTip} numberOfLines={1} adjustsFontSizeToFit>Character +{points}</Text>}
                 </View>
                 <View
                   accessibilityRole="progressbar"
@@ -1222,58 +1237,6 @@ export default function DungeonScreen() {
           </View>
         )}
       </View>
-      {progress && attributesOpen && (
-        <Modal transparent visible animationType="fade" onRequestClose={() => setAttributesOpen(false)}>
-          <View style={styles.modalBackdrop}>
-            <ScrollView style={styles.levelPopup} contentContainerStyle={styles.levelPopupContent} bounces={false}>
-              <Text accessibilityRole="header" style={styles.enemy}>Attributes</Text>
-              {level.level < attributeUnlock ? <Text style={styles.label}>Allocation unlocks at level {attributeUnlock}. Equipment bonuses are active.</Text> :
-              <Text style={styles.label}>{points} {points === 1 ? 'point' : 'points'} available</Text>}
-              {bonusRank > 0 && <Text style={styles.wispBonus}>+{bonusRank} all attributes · {formatDuration((progress.wisps.attributes ?? 0) - clock)} left</Text>}
-              {attributeIds.map(attribute => {
-                const rank = progress.attributes[attribute];
-                const gearRank = gearStats?.[attribute] ?? 0;
-                const total = rank + gearRank + bonusRank + enlightenment;
-                const preview = { ...progress, attributes: { ...progress.attributes, [attribute]: rank + 1 } };
-                return (
-                  <View key={attribute} style={styles.attributeItem}>
-                    <View style={styles.attributeRow}>
-                      <View style={styles.attributeName}>
-                        <Text style={styles.stat}>{attributes[attribute].name} · {rank}/{attributeCap}
-                          {gearRank > 0 && <Text style={styles.gearBonus}> +{gearRank} gear</Text>}
-                          {enlightenment>0&&<Text style={styles.wispBonus}> +{enlightenment} expedition</Text>}
-                          {bonusRank > 0 && <Text style={styles.wispBonus}> +{bonusRank} wisp</Text>}
-                        </Text>
-                        <Text style={styles.attributeBonus}>{attributes[attribute].bonus}</Text>
-                        <Text style={styles.label}>
-                          {attributeEffect(attribute, total, progress, clock)}
-                          {rank < attributeCap ? ` → ${attributeEffect(attribute, total + 1, preview, clock)}` : ' · Max'}
-                          {attribute === 'haste' && ' per attack'}
-                        </Text>
-                      </View>
-                      <View style={styles.attributeSpend}>
-                        <Action compact title="+" accessibilityLabel={`Spend one point on ${attributes[attribute].name}`} disabled={!points || rank >= attributeCap} onPress={() => void allocate(attribute)} />
-                      </View>
-                    </View>
-                  {specialization[attribute].map((description, i) => {
-                    const threshold = (i + 1) * 25;
-                    if (rank < threshold) return null;
-                    return <Text key={description} style={styles.label}>{threshold}/{threshold} · {description}</Text>;
-                  })}
-                  </View>
-                );
-              })}
-              <View style={styles.respec}>
-                <Action compact title={`Respec · ${wispBalance.respecCost} Aether`}
-                  disabled={progress.aether < wispBalance.respecCost || !Object.values(progress.attributes).some(Boolean)}
-                  onPress={() => confirmRespec(progress)} />
-              </View>
-              {attributeError && <Text accessibilityLiveRegion="polite" style={styles.label}>Could not save the attribute. Try again.</Text>}
-              <Action compact title="Close" onPress={() => setAttributesOpen(false)} />
-            </ScrollView>
-          </View>
-        </Modal>
-      )}
       {progress && prestigeOpen && (
         <Modal transparent visible animationType="fade" onRequestClose={() => { if (!prestigePending.current) setPrestigeOpen(false); }}>
           <View style={styles.modalBackdrop}>
@@ -1597,11 +1560,10 @@ const styles = StyleSheet.create({
   playerRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8 },
   levelBlock: { width: '33%', gap: 3, minHeight: 44, justifyContent: 'center' },
   levelHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 5 },
-  levelTip: { backgroundColor: '#dddff3', color: '#29245b', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, fontSize: 11, fontWeight: '700' },
+  levelTip: { flexShrink: 1, backgroundColor: '#dddff3', color: '#29245b', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, fontSize: 11, fontWeight: '700' },
   xpTrack: { minHeight: 21, justifyContent: 'center', borderRadius: 5, overflow: 'hidden', backgroundColor: '#dddff3' },
   xpFill: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: '#aeb7ea' },
   xpText: { textAlign: 'center', color: '#29245b', fontSize: 12, fontWeight: '700' },
-  respec: { alignSelf: 'center' },
   equipmentTools: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   shards: { color: '#096781', flexShrink: 1 },
   equipmentAction: { position: 'absolute', left: 0, top: 0, right: '50%', marginRight: 38, gap: 4, zIndex: 2, alignItems: 'flex-start' },
@@ -1656,14 +1618,9 @@ const styles = StyleSheet.create({
   modalBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#13292388', padding: 16 },
   levelPopup: { flexGrow: 0, width: '100%', maxWidth: 360, backgroundColor: '#f5f7fa', borderRadius: 12 },
   levelPopupContent: { padding: 12, gap: 8 },
-  wispBonus: { color: wisps.attributes.color, fontWeight: '700' },
   attributeRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   attributeName: { flex: 2 },
   modifiedAbilityValue: { color: '#825b00', fontWeight: '800' },
-  gearBonus: { color: '#146443', fontWeight: '700' },
-  attributeItem: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: '#b6c9bf', paddingTop: 6, gap: 3 },
-  attributeBonus: { color: '#36594c', fontSize: 13 },
-  attributeSpend: { width: 48, textAlign: 'center' },
   combatActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 6, minHeight: 44 },
   replayAction: { marginRight: 'auto' },
   abilitiesAction: { marginRight: 'auto' },

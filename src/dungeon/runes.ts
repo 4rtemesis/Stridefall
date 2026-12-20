@@ -15,7 +15,9 @@ export const recipes = {
   fury: { name: 'Arcane Fury', description: '+12% direct ability damage', cost: { crimson: 10, azure: 15 } },
   chorus: { name: 'Spirit Chorus', description: '+15% familiar damage', cost: { crimson: 10, violet: 15 } },
   stride: { name: 'Longstride', description: '+25% ultimate damage', cost: { verdant: 20 } },
-  harvest: { name: 'Soul Harvest', description: '+8% Essence siphoned', cost: { violet: 10, golden: 15 } },
+  harvest: { name: 'Essence Steal', description: '+5% Essence generation per rank', cost: { violet: 10, golden: 15 } },
+  harmony: { name: 'Harmony', description: '+1 to each of the six attributes per rank', cost: { crimson: 10, azure: 10, violet: 10, verdant: 10, golden: 10 } },
+  flurry: { name: 'Flurry', description: '+1% manual tap damage per stack per rank (max 30, resets after 1s)', cost: { crimson: 15, azure: 15 } },
   titan: { name: 'Titan Slayer', description: '+12% final boss damage', cost: { crimson: 25, verdant: 15 } },
 } as const;
 export type Recipe = keyof typeof recipes;

@@ -246,11 +246,17 @@ export function historicalXp(index:number, floor:number, wave:number) {
   return raw>=100?Math.round(raw/5)*5:Math.round(raw);
 }
 
-// Zero-based indices. Each value is the exact HP on the first floor, before doubling.
+// Zero-based indices. Each value is the exact HP on the first floor, before floor and dungeon scaling.
 const waveHealth = [10n, 11n, 12n, 13n, 15n, 18n, 23n, 31n, 44n, 200n];
-export function encounterHealth(dungeon: number, floor: number, wave: number) {
+export function version21Health(dungeon: number, floor: number, wave: number) {
   const base = floor === 9 && wave === 9 ? 400n : waveHealth[wave];
   return base << BigInt(10 * dungeon + floor);
+}
+
+export function encounterHealth(dungeon: number, floor: number, wave: number) {
+  const base = floor === 9 && wave === 9 ? 400n : waveHealth[wave];
+  const denominator = 5n ** BigInt(floor);
+  return (base * 357n ** BigInt(dungeon) * 9n ** BigInt(floor) + denominator / 2n) / denominator;
 }
 
 export function buildCampaign(definitions: readonly (readonly [string, string, readonly string[], string])[]): Dungeon[] {

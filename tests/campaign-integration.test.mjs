@@ -32,7 +32,7 @@ registerHooks({
   },
 });
 
-const { acknowledgeEquipment, attack, craftEquipment, loadDungeon, pauseDungeon, prestigeDungeon, purchaseUpgrade, replayDungeon, resetDungeon, setAutoCast, setFamiliarQuantity } = await import('../src/dungeon/save.ts');
+const { selectPortrait, convertEquipmentFragments, acknowledgeEquipment, attack, craftEquipment, loadDungeon, pauseDungeon, prestigeDungeon, purchaseUpgrade, replayDungeon, resetDungeon, setAutoCast, setFamiliarQuantity } = await import('../src/dungeon/save.ts');
 const { echoesFor, levelProgress, migrateCampaign, serializeCampaign, startCampaign } = await import('../src/dungeon/progression.ts');
 const { creditSteps, getLifetimeSteps, getTrackingWindow } = await import('../src/steps/ledger.ts');
 const { createMockStepProvider } = await import('../src/steps/mock.ts');
@@ -206,8 +206,8 @@ test('crafted items stay new across reload until their equipment visit is acknow
   await loadDungeon(provider);
   const state = startCampaign();
   seedProgress(provider, { ...state, gear: { ...state.gear, scraps: 1000 } });
-  const first = await craftEquipment(provider,{slot:'helmet',rarity:'common'});
-  const second = await craftEquipment(provider,{slot:'helmet',rarity:'common'});
+  const first = await craftEquipment(provider,{slot:'helmet',rarity:'common'},0);
+  const second = await craftEquipment(provider,{slot:'helmet',rarity:'common'},first.progress.gear.forgeRevision);
   assert.equal(first.progress.gear.owned[first.id].isNew, true);
   await acknowledgeEquipment(provider, [first.id]);
   const { progress } = await loadDungeon(provider);
@@ -226,9 +226,9 @@ test('concurrent purchases persist familiar levels, enhancements, and exact esse
   assert.equal(unlocked.familiars.rat.level, 100);
   assert.ok(unlocked.essence < state.essence);
   assert.equal(typeof unlocked.essence, 'bigint');
-  const purchase = { familiar: 'rat', enhancement: 20 };
+  const purchase = { familiar: 'rat', enhancement: 25 };
   const [enhanced] = await Promise.all([purchaseUpgrade(provider, unlocked, purchase), purchaseUpgrade(provider, unlocked, purchase)]);
-  assert.deepEqual(enhanced.familiars.rat.enhancements, [20]);
+  assert.deepEqual(enhanced.familiars.rat.enhancements, [25]);
   assert.deepEqual(withoutClock((await loadDungeon(provider)).progress), withoutClock(enhanced));
 });
 
@@ -257,7 +257,7 @@ test('boss kills advance atomically beyond the authored dungeons', async () => {
   assert.equal(victory.progress.dungeonIndex, 1);
   assert.equal(victory.progress.floorId, '1');
   assert.equal(victory.progress.encounterId, '1');
-  assert.equal(victory.progress.hp, 10240n);
+  assert.equal(victory.progress.hp, 3570n);
   assert.equal(victory.progress.essence, 1n);
   assert.equal(victory.progress.rage, 0);
   assert.equal(victory.progress.dungeonsCleared, 1);
@@ -307,16 +307,16 @@ test('offline rewards settle once atomically and advance past the guardian', asy
   assert.equal(repeat.progress.essence, first.progress.essence);
 });
 
-test('an offline boss kill preserves the next dungeon until the player continues', async () => {
+test('offline boss kills continue into the next dungeon', async () => {
   const provider = 'offline-boss';
   await loadDungeon(provider, 1000);
   seedProgress(provider, { ...startCampaign(), floorId: '10', encounterId: '10', hp: 1n, offlineSince: 1000 });
   const result = await loadDungeon(provider, 100_000);
   assert.equal(result.summary.elite, 'boss');
   assert.equal(result.summary.xp, 200);
-  assert.equal(result.progress.dungeonIndex, 0);
+  assert.equal(result.progress.dungeonIndex, 1);
   assert.equal(result.progress.dungeonsCleared, 1);
-  assert.equal((await loadDungeon(provider, 200_000)).summary, null);
+  assert.ok((await loadDungeon(provider, 200_000)).progress.hp < result.progress.hp);
   assert.equal((await replayDungeon(provider)).dungeonIndex, 1);
 });
 
@@ -671,4 +671,23 @@ test('Blood Frenzy and a queued tick settle the same enemy once, even across a r
   assert.equal(p.lifetime.kills,1);
   assert.equal(p.cooldowns.bloodFrenzy,24000);
   assert.deepEqual(p.bleeds,[]);
+});
+
+test('queued forge taps spend once, preserve unrelated balances and keep the cosmetic portrait through rebirth',async()=>{
+  const {ascend}=await import('../src/dungeon/progression.ts');
+  const provider='forge-double';
+  await loadDungeon(provider);
+  const p=startCampaign();
+  seedProgress(provider,{...p,aether:77,gear:{...p.gear,scraps:200,highestDungeon:11}});
+  await Promise.all([1,2].map(()=>convertEquipmentFragments(provider,'uncommon',2,0)));
+  const results=await Promise.all([1,2].map(()=>craftEquipment(provider,{slot:'boots',rarity:'common'},1)));
+  assert.equal(results.filter(r=>r.id).length,1);
+  await selectPortrait(provider,'frost');
+  const {progress}=await loadDungeon(provider);
+  assert.equal(progress.gear.forgeRevision,2);
+  assert.equal(progress.gear.fragments.uncommon,2);
+  assert.equal(progress.gear.scraps,140);
+  assert.equal(progress.aether,77);
+  assert.equal(progress.gear.portrait,'frost');
+  assert.equal(ascend({...progress,prestigeUnlocked:true,runEssence:1000000000n}).gear.portrait,'frost');
 });

@@ -10,24 +10,24 @@ import { talentPoints } from '../src/dungeon/talents.ts';
 
 const reload = p => migrateCampaign(JSON.parse(serializeCampaign(p)));
 
-test('sixth root is exact for all campaign budgets, including the final boss', () => {
-  assert.equal(referenceEssence, 500272775n);
+test('fifth root is exact for all campaign budgets, including the final boss', () => {
+  assert.equal(referenceEssence, 74270274n);
   let earned = 0n;
   for (let d = 0; d < 100; d++) {
     for (const floor of campaignDungeon(d).floors) {
       for (const enemy of floor.encounters) earned += enemy.hp;
     }
     const reward = BigInt(echoesFor(earned));
-    const target = earned * 150n ** 6n;
-    assert.ok(reward ** 6n * referenceEssence <= target);
-    assert.ok((reward + 1n) ** 6n * referenceEssence > target);
+    const target = earned * 150n ** 5n;
+    assert.ok(reward ** 5n * referenceEssence <= target);
+    assert.ok((reward + 1n) ** 5n * referenceEssence > target);
   }
   assert.equal(prestigeLevel(echoesFor(earned)), 10);
   assert.equal(prestigeThreshold(11), undefined);
 });
 
 test('Rebirth opens exactly at 100 and spending, saving and rebirthing preserve the correct balances', () => {
-  const required = (referenceEssence * 100n ** 6n + 150n ** 6n - 1n) / 150n ** 6n;
+  const required = (referenceEssence * 100n ** 5n + 150n ** 5n - 1n) / 150n ** 5n;
   const locked = strike({ ...startCampaign(), runEssence: required - 2n, essence: 10000n }, 1n).progress;
   assert.equal(locked.pendingPrestige, 99);
   assert.equal(ascend(locked), locked);
@@ -104,7 +104,7 @@ test('offline strikes and Essence wisps can open Rebirth without banking rewards
 
 test('a single bank can unlock all implemented features, while potential alone grants nothing', () => {
   const p = startCampaign();
-  const ready = {...p,...runEarnings(p,referenceEssence * 10000n ** 6n)};
+  const ready = {...p,...runEarnings(p,referenceEssence * 10000n ** 5n)};
   assert.equal(talentPoints(ready),0);
   assert.equal(slotUnlocked(ready.gear,'ring'),false);
   const banked = ascend(ready);

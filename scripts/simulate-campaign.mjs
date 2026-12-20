@@ -1,6 +1,6 @@
 import { familiarMetrics } from './familiar-metrics.mjs';
 import { rollWisp, wispDelay } from '../src/dungeon/wisps.ts';
-﻿import { damageUpgradeBalance, weaponBalance, familiarEconomy, permanentPower } from '../src/dungeon/balance.ts';
+﻿import { weaponBalance, familiarEconomy, permanentPower } from '../src/dungeon/balance.ts';
 import { readFileSync } from 'node:fs';
 import { advanceFamiliarAttacks, familiars, familiarStats, familiarOffer } from '../src/dungeon/familiars.ts';
 import { changeGear, itemById } from '../src/dungeon/equipment.ts';
@@ -12,8 +12,7 @@ if (args.growth) {
   const factor = Number(args.growth);
   if (!Number.isFinite(factor) || factor <= 1) throw new Error('Weapon growth must exceed one');
   const growth = { numerator: BigInt(Math.round(factor * 100)), denominator: 100n };
-  damageUpgradeBalance.costGrowth = growth;
-  weaponBalance.lateCostGrowth = growth;
+  weaponBalance.infusionGrowth = growth;
 }
 const mode = args.mode ?? 'active';
 const taps = mode === 'active' ? Number(args.taps ?? 2) : 0;
@@ -131,24 +130,44 @@ runs: for (const [runIndex, goal] of goals.entries()) {
       kills = []; startFloor = clock;
     }
   }
+  function reportClear(p,clock) {
+      if (p.dungeonIndex+1===goal && prestigeReward(p)) metrics.milestone('rebirth',p,clock);
+      if (mode==='offline') {
+        sources.auto=sources.passive-(sources.familiars??0n);
+        delete sources.passive;
+      }
+      console.log(JSON.stringify({sources, unlocked:unlocks.splice(0), enhancements:enhancements.splice(0),
+        elapsed:(clock-begin)/60000, earnedHere:p.runEssence-previousEarned,spentHere:p.runEssence-p.essence-previousSpent,run:p.lifetime.prestiges,dungeon:p.dungeonIndex+1,minutes:+((clock-startDungeon)/60000).toFixed(2),
+        essence:p.runEssence,spent:p.runEssence-p.essence,infusions:p.weaponUpgrades,familiars:p.familiars,level:levelProgress(p.xp).level,
+        levelTen,wall:floors.reduce((longest,f)=>!longest||f.seconds>longest.seconds?{floor:f.floor,seconds:f.seconds}:longest,null),echoes:prestigeReward(p),legacy:p.gear.prestigeLevel,floors},(_,v)=>typeof v==='bigint'?String(v):v));
+      sources={}; previousEarned=p.runEssence; previousSpent=p.runEssence-p.essence;
+      startDungeon = clock; floors=[];
+  }
   while (p.dungeonIndex < goal) {
     if (clock >= nextShop) { shop(); nextShop = clock + 5000; }
     if (clock >= deadline || (args.untilDragon && p.familiars.dragon)) break runs;
     if (mode === 'offline') {
       let floor = Number(p.floorId);
-      const result = simulateOffline(p, clock, clock + away, random, (kind, time) => {
+      let credited = p.lifetime.damage;
+      const result = simulateOffline(p, clock, clock + away, random, (kind, time, state) => {
         kills.push({ kind, seconds: (time - startEnemy) / 1000 });
         startEnemy = time;
         if (kind !== 'ordinary') {
           floors.push({ floor: floor++, seconds: (time - startFloor) / 1000, kills });
           kills = [];
           startFloor = time;
+          if (kind === 'boss') {
+            credit('passive',state.lifetime.damage - credited);
+            credited = state.lifetime.damage;
+            metrics.milestone('firstClear',state,time);
+            reportClear(state,time);
+            floor = 1;
+          }
         }
       }, damage=>{ metrics.damage(damage); credit('familiars',BigInt(Math.round(damage))); });
-      const loss = result.progress.lifetime.damage-p.lifetime.damage;
+      const loss = result.progress.lifetime.damage-credited;
       credit('passive',loss);
       p = result.progress;
-      if (!p.hp && result.summary?.completed) metrics.milestone('firstClear',p,clock+result.summary.fighting);
       clock += away; steps += away*stepsPerHour/3600000;
       recordUnlocks();
     } else {
@@ -177,19 +196,7 @@ runs: for (const [runIndex, goal] of goals.entries()) {
         break;
       }
     }
-    if (!p.hp) {
-      if (p.dungeonIndex+1===goal && prestigeReward(p)) metrics.milestone('rebirth',p,clock);
-      if (mode==='offline') {
-        sources.auto=sources.passive-(sources.familiars??0n);
-        delete sources.passive;
-      }
-      console.log(JSON.stringify({sources, unlocked:unlocks.splice(0), enhancements:enhancements.splice(0),
-        elapsed:(clock-begin)/60000, earnedHere:p.runEssence-previousEarned,spentHere:p.runEssence-p.essence-previousSpent,run:p.lifetime.prestiges,dungeon:p.dungeonIndex+1,minutes:+((clock-startDungeon)/60000).toFixed(2),
-        essence:p.runEssence,spent:p.runEssence-p.essence,infusions:p.weaponUpgrades,familiars:p.familiars,level:levelProgress(p.xp).level,
-        levelTen,wall:floors.reduce((longest,f)=>!longest||f.seconds>longest.seconds?{floor:f.floor,seconds:f.seconds}:longest,null),echoes:prestigeReward(p),legacy:p.gear.prestigeLevel,floors},(_,v)=>typeof v==='bigint'?String(v):v));
-      sources={}; previousEarned=p.runEssence; previousSpent=p.runEssence-p.essence;
-      startDungeon = clock; floors=[]; p=beginNextRun(p);
-    }
+    if (!p.hp) { reportClear(p, clock); p = beginNextRun(p); }
   }
   const reborn=ascend(p);
   if (reborn===p && runIndex < goals.length - 1) throw new Error('Reach the Rebirth unlock before starting a subsequent run');

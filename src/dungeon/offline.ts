@@ -57,11 +57,11 @@ function criticalHits(count: number, chance: number, random: () => number): numb
 
 export function simulateOffline(
   initial: Progress, start: number, end: number, random = Math.random,
-  onDefeat?: (kind: 'ordinary' | 'guardian' | 'boss', time: number) => void,
+  onDefeat?: (kind: 'ordinary' | 'guardian' | 'boss', time: number, state: Progress) => void,
   onFamiliarDamage?: (damage: number) => void,
 ) {
   let progress = end > start && (initial.bleeds.length || initial.rageSurge) ? { ...initial, bleeds: [], rageSurge: null } : initial;
-  if (progress.offlineFloorCleared && currentEncounter(progress).enemy.kind === 'guardian') progress = beginNextRun(progress);
+  if (!progress.hp && end > start) progress = beginNextRun(progress);
   const elapsed = Math.max(0, end - start);
   const summary: OfflineSummary = { elapsed, fighting: 0, essence: 0n, xp: 0, enemies: 0, levels: 0, floors: 0, floorCleared: false, scraps: 0, fragments: emptyFragments(), equipment: 0, duplicates: 0, prestige: 0 };
   const rings = equippedBonuses(initial.gear).rings;
@@ -88,7 +88,7 @@ export function simulateOffline(
   let autoHits = 0;
   const attackers = familiars.flatMap(familiar => {
     const level = initial.familiars[familiar.id]?.level;
-    return level ? [{ id: familiar.id, period: familiar.interval * 1000 / level, hits: 0 }] : [];
+    return level ? [{ familiar, period: familiar.interval * 1000 / level, hits: 0 }] : [];
   });
 
   const percent = BigInt(combatBalance.offlineDamagePercent);
@@ -106,7 +106,11 @@ export function simulateOffline(
     progress = result.progress;
     if (result.defeated) {
       summary.enemies++;
-      onDefeat?.(result.defeated.kind, time);
+      if (result.defeated.kind === 'boss') {
+        summary.completed = 'Dungeon ' + (progress.dungeonIndex + 1) + ' completed!';
+        progress = beginNextRun(progress);
+      }
+      onDefeat?.(result.defeated.kind, time, result.progress);
       summary.equipment += Number(Boolean(result.loot?.id || result.loot?.duplicate));
       summary.duplicates += Number(Boolean(result.loot?.duplicate));
       if (result.defeated.kind !== 'ordinary') {
@@ -137,13 +141,13 @@ export function simulateOffline(
     const set = activeSet(progress);
     if (set === 'beastmaster' && progress.manualAt + setBalance.idleMs > now)
       staticUntil = Math.min(staticUntil, progress.manualAt + setBalance.idleMs - start);
-    const stableSet = !set || ['assassin', 'bloodreaver', 'commander', 'berserker', 'warlord', 'beastmaster', 'executioner',
-      'juggernaut', 'spellblade', 'spellweaver', 'channeler', 'archon', 'overlord'].includes(set)
-      || (progress.rage >= capacity && ['destroyer', 'summoner', 'ravager', 'soulbinder'].includes(set));
-    if (stableSet && staticUntil - time > 1000) {
+    const stableSet = !set || ['assassin', 'bloodreaver', 'commander', 'berserker', 'beastmaster',
+      'spellblade', 'spellweaver', 'channeler', 'overlord'].includes(set)
+      || (progress.rage >= capacity && ['ravager', 'soulbinder'].includes(set));
+    if (stableSet && staticUntil - time > 1) {
       const normalDamage = resolveAttack(progress, 'auto', 0, now, () => 1)!.damage;
       const criticalDamage = resolveAttack(progress, 'auto', 0, now, () => 0)!.damage;
-      const familiarDamage = attackers.map(({ id }) => familiarHitDamage(progress,familiars.find(f=>f.id===id)!,now));
+      const familiarDamage = attackers.map(({ familiar }) => familiarHitDamage(progress, familiar, now));
       const countAt = (until: number, period: number) => Math.floor(activeTime(until) / period);
       const maxDamage = (until: number) => {
         const taps = countAt(until, interval) - autoHits;
@@ -156,12 +160,15 @@ export function simulateOffline(
       const fullHp = currentEncounter(progress).enemy.hp;
       const limit = rings.has('dawn') && progress.hp * 5n > fullHp * 4n ? progress.hp - fullHp * 4n / 5n
         : rings.has('hunter') && progress.hp * 5n >= fullHp ? progress.hp - fullHp / 5n : progress.hp;
+      // Dense familiar attacks can reach the next boundary in milliseconds.
+      // Avoid searching the entire absence when the very next hit is lethal.
+      if (high > low && scaledDamage(maxDamage(low + 1)) / 100n >= limit) high = low;
       while (low < high) {
         const mid = Math.ceil((low + high) / 2);
         if (scaledDamage(maxDamage(mid)) / 100n < limit) low = mid;
         else high = mid - 1;
       }
-      if (low - time >= 1000) {
+      if (low >= time && (countAt(low, interval) > autoHits || attackers.some(a => Math.floor(low / a.period) > a.hits))) {
         const taps = countAt(low, interval) - autoHits;
         const { any, supercrit } = critOdds(criticalChance(progress, now));
         // The low and high damage probes bracket either normal/crit or crit/supercrit.
@@ -196,7 +203,7 @@ export function simulateOffline(
     for (const attacker of attackers) {
       if (time === (attacker.hits + 1) * attacker.period) {
         attacker.hits++;
-        hits[attacker.id] = 1;
+        hits[attacker.familiar.id] = 1;
       }
     }
     if (Object.keys(hits).length) apply({ familiarHits: hits }, now);
@@ -212,6 +219,5 @@ export function simulateOffline(
   summary.xp = progress.xp - initial.xp;
   summary.levels = levelProgress(progress.xp).level - levelProgress(initial.xp).level;
   summary.floorCleared = summary.floors > 0;
-  if (summary.elite === 'boss') summary.completed = 'Dungeon ' + (initial.dungeonIndex + 1) + ' completed!';
   return { progress, summary: summary.essence || summary.enemies ? summary : null };
 }

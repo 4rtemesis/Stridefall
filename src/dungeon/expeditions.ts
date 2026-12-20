@@ -4,7 +4,7 @@ import type { FamiliarId } from './familiars.ts';
 import type { Progress } from './progression.ts';
 import { colors, type Color } from './runes.ts';
 
-export const expeditionLevel = 4;
+export const expeditionLevel = 1;
 export const traits = ['Strength', 'Agility', 'Intellect', 'Stealth', 'Presence'] as const;
 export type Trait = (typeof traits)[number];
 type Attributes = Partial<Record<Trait, number>>;
@@ -19,11 +19,9 @@ export const natural: Record<FamiliarId, [number, number, number, number, number
   dragon: [8, 4, 5, 1, 7],
 };
 export const expeditionRules = {
-  maxRank: 20,
   pointRanks: 10,
   cap: 10,
   damagePercent: 5,
-  discountPercent: 1,
   failureShare: 0.25,
   xpBase: 120,
   xpLinear: 60,
@@ -255,11 +253,11 @@ export function dispatch(
 export function award(t: Training | undefined, xp: number): Training {
   let rank = t?.rank ?? 0;
   xp += t?.xp ?? 0;
-  while (rank < rules.maxRank && xp >= xpNeeded(rank)) {
+  while (xp >= xpNeeded(rank)) {
     xp -= xpNeeded(rank);
     rank++;
   }
-  return { rank, xp: rank === rules.maxRank ? 0 : xp, points: t?.points ?? {} };
+  return { rank, xp, points: t?.points ?? {} };
 }
 export function share(m: Mission, size: number, success: boolean) {
   return (success ? m.xp + (m.reward.kind === 'xp' ? m.reward.amount : 0) : m.xp * rules.failureShare) / size;

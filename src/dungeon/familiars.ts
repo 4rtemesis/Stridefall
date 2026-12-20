@@ -1,9 +1,8 @@
-import { expeditionRules } from './expeditions.ts';
 import { combatBalance, familiarEconomy, roundShopCost, roundRatio } from './balance.ts';
 
 export const familiarLevelCap = 1000;
-const enhancementLevels = Array.from({ length: familiarLevelCap / 10 }, (_, i) => (i + 1) * 10);
-const namedLevels = [10, 20, 50, 100, 250, 500, 1000];
+const enhancementLevels = [5, 10, 25, ...Array.from({ length: 10 }, (_, i) => (i + 1) * 50), ...Array.from({ length: 5 }, (_, i) => (i + 6) * 100)];
+const namedLevels = [5, 10, 25, 50, 100, 250, 500];
 const recurringEnhancements = {
   rat: ['Swarm Frenzy', 'Plague Teeth', 'Burrow Ambush'],
   wisp: ['Ghostfire', 'Spectral Pulse', 'Lantern Flare'],
@@ -14,7 +13,7 @@ const recurringEnhancements = {
   demon: ['Brimstone Lash', 'Hellfire Pact', 'Abyssal Grasp'],
   dragon: ['Cinder Fang', 'Molten Scales', 'Ashen Roar'],
 };
-const enhancementFactor = (level: number) => level % 100 === 0 ? 10 : level % 50 === 0 ? 6 : 2;
+const enhancementFactor = 2;
 export type FamiliarFamily = 'Beast' | 'Spirit' | 'Undead' | 'Nature' | 'Construct' | 'Elemental' | 'Demon' | 'Dragonkin';
 
 const roster = [
@@ -43,11 +42,14 @@ export const familiars = roster.map(([id, name, family, glyph, interval, names],
   let denominator = 1n;
   for (let level = 0; level < familiarLevelCap; level++) {
     totals.push(totals[level] + roundRatio(numerator, denominator));
-    numerator *= familiarEconomy.levelCostGrowth.numerator;
-    denominator *= familiarEconomy.levelCostGrowth.denominator;
+    const growth = level < 49 ? familiarEconomy.levelCostGrowth : familiarEconomy.lateLevelCostGrowth;
+    numerator *= growth.numerator;
+    denominator *= growth.denominator;
   }
   return {
-    id, name, family, glyph, interval, baseDps, unlockCost: roundShopCost(unlockCost), index,
+    id, name, family, glyph, interval, baseDps,
+    range: ['rat', 'skeleton', 'golem', 'demon'].includes(id) ? 'melee' : 'ranged',
+    unlockCost: roundShopCost(unlockCost), index,
     baseDamage: baseDps * interval,
     totals,
     bladeCost: roundShopCost(totals[familiarEconomy.bladeLevel]),
@@ -59,8 +61,9 @@ export const familiars = roster.map(([id, name, family, glyph, interval, names],
         upgradeName = themes[recurringRank % themes.length] + (rank > 1 ? ' ' + rank : '');
         recurringRank++;
       }
-      return { level, name: upgradeName, multiplier: enhancementFactor(level),
-        cost: roundShopCost(roundRatio(totals[level] * familiarEconomy.enhancementInvestmentPercent, 100n)) };
+      const squared = BigInt(level + 20) ** 2n;
+      return { level, name: upgradeName, multiplier: enhancementFactor,
+        cost: roundShopCost(roundRatio(totals[level] * (squared + 12800n), 4n * squared)) };
     }),
   };
 });
@@ -83,7 +86,7 @@ export function familiarDamageBonus(rank: number) {
 }
 
 export function familiarBaseDamage(familiar: Familiar, state?: FamiliarState) {
-  return (state?.enhancements ?? []).reduce((damage, level) => damage * BigInt(enhancementFactor(level)), BigInt(familiar.baseDamage));
+  return (state?.enhancements ?? []).reduce(damage => damage * BigInt(enhancementFactor), BigInt(familiar.baseDamage));
 }
 
 export function familiarStats(familiar: Familiar, state?: FamiliarState, damageRank = 0) {
@@ -96,14 +99,12 @@ export function familiarStats(familiar: Familiar, state?: FamiliarState, damageR
   return { level, multiplier, damage, speed, dps: damage * speed };
 }
 
-export function familiarOffer(familiar: Familiar, level: number, quantity: PurchaseQuantity, essence: bigint, rank = 0) {
+export function familiarOffer(familiar: Familiar, level: number, quantity: PurchaseQuantity, essence: bigint, _rank = 0) {
   const remaining = familiarLevelCap - level;
   if (!remaining) return { count: 0, cost: 0n, nextCost: 0n };
   const price = (count: number) => {
     const total = familiar.totals[level + count] - familiar.totals[level];
-    const unlock = level === 0 ? familiar.totals[1] : 0n;
-    const percent = 100 - Math.min(rank, expeditionRules.maxRank) * expeditionRules.discountPercent;
-    return roundShopCost(unlock + roundRatio((total - unlock) * BigInt(percent), 100n));
+    return roundShopCost(total);
   };
   const nextCost = price(1);
   let count = Math.min(remaining, quantity === 'max' ? remaining : quantity - level % quantity);

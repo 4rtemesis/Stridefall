@@ -6,7 +6,7 @@ import {
   migrateCampaign, pendingPoints, resolveAttack, serializeCampaign, startCampaign,
 } from '../src/dungeon/progression.ts';
 import {
-  armorSlots, canCraft, changeGear, collect, craft, emptyFragments, inventoryItems,
+  items, armorSlots, canCraft, changeGear, collect, craft, emptyFragments, inventoryItems,
   rarityUnlocked, rollLoot, salvagePreview, salvageSelected, startGear,
 } from '../src/dungeon/equipment.ts';
 import { simulateOffline } from '../src/dungeon/offline.ts';
@@ -60,7 +60,7 @@ test('crit tiers are mutually exclusive, including overflow beyond 200%',()=>{
   }
 });
 
-test('supercrits prime Exploit, apply perk damage once and keep Assassin and Executioner effects',()=>{
+test('supercrits prime Exploit, apply perk damage once and keep Assassin effects',()=>{
   const p={...atLevel(60),weaponUpgrades:4,keenEdgeUntil:10000,keenPower:7.4,rage:100,abilitySlots:['crush','exploit']};
   p.attributes.critical=50;
   const hit=(state,action,roll)=>resolveAttack(state,action,0,0,()=>roll);
@@ -74,9 +74,9 @@ test('supercrits prime Exploit, apply perk damage once and keep Assassin and Exe
   const withSet=set=>({...p,gear:armorSlots.reduce((g,s)=>equip(g,'epic/'+s+'/'+set),startGear())});
   const assassin=withSet('assassin');
   assert.equal(hit(assassin,'crush',0).damage,hit(assassin,'crush',0.95).damage*2n);
-  const executioner=withSet('executioner');
-  assert.equal(hit(executioner,'auto',0.75).supercrit,false);
-  assert.equal(hit(executioner,'crush',0.75).supercrit,true);
+  assert.ok(!items.some(item => item.set === 'executioner'));
+
+
 });
 
 test('batched offline crits and passive wisp estimates respect supercrit probabilities',()=>{
@@ -132,7 +132,7 @@ test('craft requires matching fragments, never targets a set, and skips owned it
   assert.equal(canCraft(g,t),false);
   assert.equal(craft(g,t).gear,g);
   const first=craft({...g,fragments:{...g.fragments,epic:8}},t,()=>0);
-  assert.equal(first.id,'epic/boots/destroyer');
+  assert.equal(first.id,'epic/boots/pure-damage');
   assert.equal(first.gear.fragments.epic,4);
   const second=craft(first.gear,t,()=>0);
   assert.notEqual(second.id,first.id);

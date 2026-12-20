@@ -2,7 +2,7 @@ import { attributes } from '../dungeon/progression';
 import { useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { itemById, type GearAction, type Gear } from '../dungeon/equipment';
+import { itemById, maxRecipeRank, type GearAction, type Gear } from '../dungeon/equipment';
 import { colors, recipes, runeStyles, hoursPerPassiveAttempt, stepsPerAttempt, type Recipe, type Color } from '../dungeon/runes';
 
 export function RunePanel({ act, error, gear, units, start, move, exchange, close }: {
@@ -13,7 +13,7 @@ export function RunePanel({ act, error, gear, units, start, move, exchange, clos
   const [target,setTarget]=useState('');
   const [choice,choose]=useState<Recipe>('berserking');
   const equipped=Object.values(gear.equipped);
-  const ids=Object.keys(gear.owned).filter(id=>itemById.has(id)).sort((a,b)=>Number(equipped.includes(b))-Number(equipped.includes(a)));
+  const ids=Object.keys(gear.owned).filter(id=>itemById.has(id) && !itemById.get(id)?.retired).sort((a,b)=>Number(equipped.includes(b))-Number(equipped.includes(a)));
   const id=ids.includes(target)?target:ids[0];
   const owned=gear.owned[id];
   const recipe=recipes[choice];
@@ -45,17 +45,18 @@ export function RunePanel({ act, error, gear, units, start, move, exchange, clos
         </Pressable>)}
       </ScrollView>
       {!owned ? <Text>Find equipment to enchant.</Text> : <>
-        <Text style={s.heading}>{itemById.get(id)?.name} · {owned.recipe?recipes[owned.recipe].name:owned.enchantment?'Legacy · +'+owned.enchantment.level+' '+attributes[owned.enchantment.stat].name:'Unenchanted'}</Text>
+        <Text style={s.heading}>{itemById.get(id)?.name} · {owned.recipe?recipes[owned.recipe].name+' \u00b7 Rank '+(owned.recipeRank??1)+'/'+maxRecipeRank:owned.enchantment?'Legacy · +'+owned.enchantment.level+' '+attributes[owned.enchantment.stat].name:'Unenchanted'}</Text>
         {!!owned.recipe && <Text>{recipes[owned.recipe].description}</Text>}
         {(owned.recipe||owned.enchantment) && button('Disenchant',()=>Alert.alert('Remove this enchantment?',owned.recipe?'Recover half of each dust cost, rounded down.':'Legacy enchantments do not refund dust.',[
           {text:'Cancel',style:'cancel'},{text:'Remove',style:'destructive',onPress:()=>act('disenchant',id)}]))}
         <View style={s.row}>{(Object.keys(recipes) as Recipe[]).map(key=><View key={key}>{button(recipes[key].name,()=>choose(key),choice===key)}</View>)}</View>
         <Text>{recipe.description} · {Object.entries(recipe.cost).map(([c,n])=>n+' '+c+' ('+gear.runes[c as Color]+' held)').join(' + ')}</Text>
-        {button('Apply '+recipe.name,()=>{
+        {button((owned.recipe===choice?'Upgrade ':'Apply ')+recipe.name,()=>{
           const apply=()=>act({recipe:choice,previous:owned.recipe},id);
-          if(owned.recipe||owned.enchantment) Alert.alert('Replace enchantment?', 'Replacing directly gives no dust refund.',[{text:'Cancel',style:'cancel'},{text:'Replace',onPress:apply}]);
+          if(owned.recipe===choice) apply();
+          else if(owned.recipe||owned.enchantment) Alert.alert('Replace enchantment?', 'Replacing directly gives no dust refund.',[{text:'Cancel',style:'cancel'},{text:'Replace',onPress:apply}]);
           else apply();
-        },owned.recipe===choice||Object.entries(recipe.cost).some(([c,n])=>gear.runes[c as Color]<n))}
+        },(owned.recipe===choice&&(owned.recipeRank??1)>=maxRecipeRank)||Object.entries(recipe.cost).some(([c,n])=>gear.runes[c as Color]<n))}
       </>}
     </> : <>
     {puzzle ? <>

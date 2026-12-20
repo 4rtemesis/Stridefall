@@ -177,9 +177,10 @@ outer: for (let session=0;session<days*sessions;session++) {
   }
   if (check()) break;
   if(session%sessions===sessions-1) console.log(stamp(), 'weapon',p.weaponUpgrades,'echoes',addEchoes(p.prestigeBonus,prestigeReward(p)));
-  const offline=simulateOffline(p,now,now+period-duration,random,undefined,metrics.damage);
+  const offline=simulateOffline(p,now,now+period-duration,random,(kind,time,state)=>{
+    if (kind === 'boss') metrics.milestone('firstClear',state,time);
+  },metrics.damage);
   p=offline.progress;
-  if (!p.hp && offline.summary?.completed) metrics.milestone('firstClear',p,now+offline.summary.fighting);
   firstGuardian=undefined;
   now+=period-duration;
   steps+=Math.floor(walk/sessions);

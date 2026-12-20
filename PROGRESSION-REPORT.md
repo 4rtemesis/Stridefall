@@ -1,6 +1,61 @@
 ﻿# Stridefall progression and equipment update
 
-> Historical playtest from before the Warrior overhaul. See [Warrior balance](WARRIOR-BALANCE.md) for current combat rules, HP, passive damage and simulation results.
+## Save version 23
+
+The figures below come from seeded simulations. They describe specific purchasing and rebirth strategies. The older reports and CSVs predate these changes.
+
+### Balance changes
+
+| Rule | Version 21 | Version 23 |
+|---|---|---|
+| Precision | 1 percentage point | 1 percentage point |
+| Mastery | 10% potency | 5% potency and 5 maximum Warrior rage |
+| Floor and dungeon HP growth | 2× and 1,024× | 1.8× and 357×, rounded once per encounter |
+| Infusion | 200, 1,500, 18,500 then staged growth | 1,000 × 2.65ⁿ − 800, rounded to shop precision |
+| Familiar level cost growth | 15% | 15% through 50, then 10% |
+| Blade unlock | 50 | 100 |
+| Echo reward | Sixth root | Fifth root, 150 for 74,270,274 run Essence |
+| Packcaller | 2% per hit | 0.5% per hit |
+
+Terminate spends all rage and gains from the expanded pool. It skips the per-point potency multiplier and Archon. Archon doubles fixed costs and triples effectiveness. Warrior Spirit keeps its original 0.5 rage per auto. The provisional Wizard model spends 5 mana on a triple-strength tap, falls back to half strength, and restores 10 plus Spirit every two seconds.
+
+Each armor slot now has 6 Common, 21 Uncommon, 22 Rare and 22 Epic variants. Dual-stat budgets use the slot's base points times 1.8, 3.06 or 4.896. Single-stat pieces use 80%, 80% or 90% of that amount. Rare and Epic all-round pieces use 120%. Round the final budget to the nearest point and split it as evenly as possible. Rare pairs grant two points in a related attribute. Epic pairs grant five and retain their original four-piece effects.
+
+At weapon rank 10 with no allocated points, four Epic Power pieces give 7,782 damage on a normal tap at 1% crit. Four Assassin pieces give 4,915 at 42% crit with a 15× critical multiplier. Four all-round pieces give 2,560 at 16% crit plus bonuses to the other attributes. These are manual-hit comparisons only.
+
+Standard enhancements double familiar damage. The cost relative to cumulative level investment falls from 537% at level 5 to 90.3% at 50 and 47.2% at 100, before shop rounding. The comparable weapon doubling costs 200, 1,850 and 6,220 for the first three purchases.
+
+### Simulation results before the Precision change
+
+These timings used 0.5 percentage points of critical chance per Precision point.
+
+With the campaign simulator's default seed 19763 and a five-second shopping interval, Dungeon 1 took 20.23 minutes at two taps per second and 35.23 minutes in idle mode. Both use the online combat loop. Familiars contributed 76% and 99% of damage respectively. The first Rat enhancement was bought at 8.75 and 20.42 minutes. The longest floors were floor 10 at 250 seconds and floor 1 at 327 seconds.
+
+The intermittent simulator used seed 88, three daily sessions, 6,000 steps per day and full passive damage between sessions. These are the first session observations of each clear. Offline clears can occur earlier.
+
+| Schedule | Dungeon 1 | Dungeon 5 | Dungeon 10 | Dungeon 20 |
+|---|---:|---:|---:|---:|
+| One minute per session, patient rebirths | 0.67 days | 8 days | 25 days | 376.33 days |
+| Ten minutes per session, no rebirth, prioritize Dragon | 0.33 days | 6.67 days | Run ended at Dungeon 6 | — |
+
+The short-session run first qualified for rebirth at 117 Echoes and banked 479 at day 2.33. Dragon was affordable at day 6.33 and purchased at day 8 after multiple rebirths. The uninterrupted first run bought Rat at 90 seconds, Wisp at 8 hours, Skeleton at 16 hours, Treant at one day, Golem at 1.33 days, Elemental at 2.33 days, Demon at 3.33 days and Dragon at 4.33 days. It took another 19 days to go from clearing Dungeon 5 to clearing Dungeon 6.
+
+The short-session run took about 110 days between its first clears of Dungeons 19 and 20. The late curve needs further testing before treating Dungeon 100 as attainable in several years. Verify across more seeds, equipment strategies and session lengths before changing the global HP multiplier.
+
+~~~sh
+node scripts/simulate-campaign.mjs --runs=1 --mode=active --hours=2
+node scripts/simulate-campaign.mjs --runs=1 --mode=idle --hours=2
+node scripts/simulate-legacy.mjs --goal=6 --days=30 --rebirth=never --dragonFirst=1
+node scripts/simulate-legacy.mjs --goal=20 --days=500 --minutes=1 --rebirth=patient
+~~~
+
+### Saves and offline combat
+
+Removing the old allocation restores available points up to the six-stat investment ceiling. Old capacity enchantments become Mastery. Retired equipment remains in inventory and formerly equipped retired pieces are locked. Original Rare pair IDs remain valid. Version 22 set-name IDs migrate back to pair IDs unless both already exist, in which case both items remain available. Existing blade purchases and enhancement records survive. Current enemy HP is rescaled proportionally. Banked Echoes stay intact and pending Echoes use the new curve.
+
+Offline progression carries remaining time into the next dungeon. Batching stops before a kill, a timed modifier expiry or a ring threshold. This avoids storing predicted random loot and spending stale damage after a build change. Stateful sets can still require individual attacks. A persistent prediction cache was deferred pending device profiling.
+
+## Historical playtest before the Warrior overhaul
 
 ## Run progression
 

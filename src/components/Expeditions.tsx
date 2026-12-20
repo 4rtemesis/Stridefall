@@ -70,11 +70,11 @@ export function Proficiency({ roster, id }: { roster: Roster; id: FamiliarId }) 
   return (
     <>
       <Text style={s.strong}>
-        Proficiency {rank} · {rank === rules.maxRank ? 'Max' : (t?.xp ?? 0) + ' / ' + xpNeeded(rank) + ' XP'}{' '}
+        Proficiency {rank} · {(t?.xp ?? 0) + ' / ' + xpNeeded(rank) + ' XP'}{' '}
         · {unspent(t)} points
       </Text>
       <Text style={s.muted}>
-        +{rules.damagePercent * rank}% DPS · −{rules.discountPercent * rank}% level costs
+        +{rules.damagePercent * rank}% DPS
       </Text>
       <Text style={s.muted}>{traits.map((k) => k + ' ' + stats[k]).join(' · ')}</Text>
     </>
@@ -242,7 +242,7 @@ export function Expeditions({
                             next = award(roster[id], xp);
                           return (
                             <Text key={id} style={s.gain}>
-                              {name(id)} · {rank === rules.maxRank ? 'Max rank' : '+' + xp + ' XP'}
+                              {name(id)} · {'+' + xp + ' XP'}
                               {next.rank > rank ? ' · Rank ' + rank + ' → ' + next.rank : ''}
                             </Text>
                           );
