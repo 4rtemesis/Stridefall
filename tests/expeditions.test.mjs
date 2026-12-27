@@ -164,7 +164,7 @@ test('Proficiency leaves unlock, level and enhancement costs unchanged', () => {
   const rat = familiars[0],
     p = fresh();
   p.expeditions.roster.rat = award(undefined, 9999999);
-  assert.equal(familiarOffer(rat, 0, 1, 50n, 20).cost, 50n);
+  assert.equal(familiarOffer(rat, 0, 1, 100n, 20).cost, 100n);
   assert.equal(familiarOffer(rat, 0, 10, 100n, 20).cost, rat.totals[10]);
   const offer = familiarOffer(rat, 1, 10, 99999n, 20);
   assert.equal(familiarOffer(rat, 1, 'max', offer.cost - 1n, 20).count, 8);

@@ -1,4 +1,4 @@
-import { classAffinities, familiarTypes, regionAffinity, statusImmunities, typedDamage, type DamageType } from './affinities.ts';
+import { affinityPercent, classAffinities, familiarTypes, regionAffinity, statusImmunities, typedDamage, type DamageType } from './affinities.ts';
 import { runEarnings } from './echoes.ts';
 import { buffValue, expeditionRules, type Board, type BuffTimers } from './expeditions.ts';
 import type { Talents } from './talents.ts';
@@ -594,7 +594,14 @@ function addRage(progress: Progress, amount: number, now: number) {
   return Math.min(combatRageCapacity(progress, now), progress.rage + amount);
 }
 
-type Move = { progress: Progress; damage: bigint; spend: number; critical: boolean; supercrit: boolean };
+export type DamageHit = {
+  source: FamiliarId | 'character' | 'bleed';
+  damage: bigint;
+  affinity: ReturnType<typeof affinityPercent>;
+  tier: number;
+};
+
+type Move = { hits: DamageHit[]; progress: Progress; damage: bigint; spend: number; critical: boolean; supercrit: boolean };
 export function resolveAttack(progress: Progress, action: Attack, stepBalance: number, now = Date.now(), roll = Math.random, autocast = false): Move | null {
   if (progress.offlineSince !== undefined && typeof action === 'string' && (action in abilities || action === 'bleed' || action === 'rageTick')) return null;
   if (autocast && !autoCastSlots(levelProgress(progress.xp).level)) return null;
@@ -666,13 +673,22 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
   const bleedImmune = statusImmunities(enemy.name).includes('bleed');
   if (bleedImmune && progress.bleeds.length) progress = {...progress, bleeds:[]};
   const affected = targetDamage(progress, now);
+  const hits: DamageHit[] = [];
+  let damage = 0n;
+  function recordHit(amount: bigint, source: DamageHit['source'], tier = 0, type?: DamageType) {
+    if (!amount) return;
+    damage += amount;
+    const affinity = type ? affinityPercent(profile, type) : 100;
+    const existing = hits.find(hit => hit.source === source && hit.tier === tier && hit.affinity === affinity);
+    if (existing) existing.damage += amount;
+    else hits.push({ source, damage: amount, affinity, tier });
+  }
   function direct(amount: bigint, type: DamageType) {
     const units = typedDamage(amount * 2n, profile, type) + BigInt(progress.affinityRemainder ?? 0);
     const remainder = Number(units % 2n);
     if (remainder !== (progress.affinityRemainder ?? 0)) progress = {...progress, affinityRemainder:remainder};
     return units / 2n;
   }
-  let damage = 0n;
   let critical = false, supercrit = false;
   let spend = 0;
   const set = activeSet(progress);
@@ -687,19 +703,26 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
       const count = hits[familiar.id];
       if (!state || !count || !Number.isSafeInteger(count) || count < 0) continue;
       const normal = familiarHitDamage(progress, familiar, now, affected);
-      let units = normal * BigInt(count) + BigInt(progress.familiarRemainder??0);
+      const counts = [count, 0, 0];
       if (set === 'wildstalker') {
         const chance = criticalChance(progress, now) * setBalance.familiarCrit;
         for (let swing = 0; swing < count; swing++) {
           const tier = critTier(chance, roll());
           if (!tier) continue;
-          units += normal * BigInt(combatBalance.criticalMultiplier * tier - 1);
+          counts[0]--;
+          counts[tier]++;
           critical = true;
           supercrit ||= tier === 2;
         }
       }
-      damage += units/familiarUnit;
-      const remainder=Number(units%familiarUnit);
+      let carry = BigInt(progress.familiarRemainder ?? 0);
+      for (const [tier, swings] of counts.entries()) {
+        if (!swings) continue;
+        const units = normal * BigInt(swings) * BigInt(tier ? combatBalance.criticalMultiplier * tier : 1) + carry;
+        recordHit(units / familiarUnit, familiar.id, tier, familiar.damageType);
+        carry = units % familiarUnit;
+      }
+      const remainder = Number(carry);
       if(remainder !== (progress.familiarRemainder??0)) progress={...progress,familiarRemainder:remainder};
       if (set === 'soulbinder') progress = { ...progress, rage: addRage(progress, count * autoRage * setBalance.fractionalRage, now) };
     }
@@ -738,7 +761,8 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
       const hit = affected(weaponDamage(progress, multiplier * (manual ? 1 : idle), enrageFactor(progress, now), now));
       const normal = manual ? scaled(hit,manualFactor(progress,now)) : hit;
       const amount = crit ? scaled(normal, criticalMultiplier(progress, manual ? 0 : streak, now, tier)) : normal;
-      damage += direct(manual && genuine ? amount * BigInt(furyMultiplier(progress.wisps, now)) : amount, weaponType(progress));
+      const type = weaponType(progress);
+      recordHit(direct(manual && genuine ? amount * BigInt(furyMultiplier(progress.wisps, now)) : amount, type), 'character', tier, type);
       critical ||= crit;
       progress = { ...progress, rage: addRage(progress, rage, now), critStreak: streak,
         exploitReady: progress.exploitReady || (crit && canExploit && action !== 'exploit') };
@@ -766,11 +790,11 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
   else if (action === 'ultimate') {
     if (stepBalance < stepsPerCharge) return null;
     spend = stepsPerCharge;
-    damage = affected(ultimateDamage(progress, now));
+    recordHit(affected(ultimateDamage(progress, now)), 'character');
   } else if (action === 'bleed') {
     const bleeds = progress.bleeds.flatMap(bleed => {
       if (bleed.nextTick > now) return [bleed];
-      damage += tickDamage(bleed);
+      recordHit(tickDamage(bleed), 'bleed');
       const next = advanceTicks(bleed, now, bleedInterval);
       return next ? [next] : [];
     });
@@ -795,7 +819,7 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
       if (action === 'bloodFrenzy') {
         let ticks = 0;
         for (const bleed of progress.bleeds) {
-          damage += tickDamage(bleed) * BigInt(bleed.remaining);
+          recordHit(tickDamage(bleed) * BigInt(bleed.remaining), 'bleed');
           ticks += bleed.remaining;
         }
         progress = { ...progress, bleeds: [], rage: addRage(progress, ticks * ragePerBleedTick * power, now) };
@@ -808,7 +832,8 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
       const multiplier = action === 'execute' ? cost : ability.multiplier;
       const extra = multiplier > 0 && !autocast && set === 'spellblade' ? setBalance.spellbladeTaps : 0;
       const normal = affected(weaponDamage(progress, (multiplier + extra) * power * (1+buffValue(progress,'empowerment',now)/100) * (perkRank(progress,'abilityPower',now) >= 50 ? 1.3 : 1), enrage, now));
-      damage += direct(crit ? normal * BigInt(critPower * tier) : normal, warriorTypes[action as Ability] ?? weaponType(progress));
+      const type = warriorTypes[action as Ability] ?? weaponType(progress);
+      recordHit(direct(crit ? normal * BigInt(critPower * tier) : normal, type), 'character', tier, type);
       critical ||= crit;
       if (crit && canExploit && action !== 'exploit') progress = { ...progress, exploitReady: true };
       if (action === 'enrage') progress = { ...progress, enrageUntil: now + extendedDuration(progress,enrageDuration), enragePower: power };
@@ -840,7 +865,7 @@ function resolveMove(progress: Progress, action: Attack, stepBalance: number, no
     if (action !== 'execute' && perkRank(progress,'autoRage',now) >= 50) progress = { ...progress, rage: Math.min(combatRageCapacity(progress, now), progress.rage + cost / 5) };
 
   }
-  return { damage, progress, spend, critical, supercrit };
+  return { hits, damage, progress, spend, critical, supercrit };
 }
 
 export type Upgrade = 'weapon' | { familiar: FamiliarId; equipBlade: true } | { familiar: FamiliarId; blade: true } | { familiar: FamiliarId; quantity: PurchaseQuantity } | { familiar: FamiliarId; enhancement: number };

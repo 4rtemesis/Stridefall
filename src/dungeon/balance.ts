@@ -25,7 +25,7 @@ export const weaponBalance = {
 
 export const familiarEconomy = {
   base: {
-    rat:       { unlockCost: 50n, baseDps: 1n, bladePerLevel: 20n },
+    rat:       { unlockCost: 100n, baseDps: 1n, bladePerLevel: 20n },
     wisp:      { unlockCost: 40_000n, baseDps: 100n, bladePerLevel: 1_300n },
     golem:     { unlockCost: 40_000_000n, baseDps: 60_000n, bladePerLevel: 167_000n },
     treant:    { unlockCost: 40_000_000_000n, baseDps: 26_000_000n, bladePerLevel: 21_000_000n },

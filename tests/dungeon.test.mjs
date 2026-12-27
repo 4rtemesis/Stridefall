@@ -105,7 +105,7 @@ test('the eighth kill unlocks attributes and makes the Rat affordable', () => {
   assert.ok(resolveAttack(progress, 'normal', 0));
   assert.equal(buyUpgrade(progress, 'weapon'), progress);
   progress = buyUpgrade(progress, { familiar: 'rat', quantity: 1 });
-  assert.equal(progress.essence, 83n);
+  assert.equal(progress.essence, 33n);
   assert.equal(progress.familiars.rat.level, 1);
   assert.equal(currentEncounter(progress).enemy.kind, 'ordinary');
 
@@ -566,7 +566,7 @@ test('weapon, speed, and enhancement prices use the intended base prices and exa
   }
   assert.deepEqual([0, 1, 2, 3, 4, 5].map(weaponUpgrades => attackDamage({ ...start, weaponUpgrades })), [1n, 2n, 4n, 8n, 16n, 32n]);
   for (const [tier, familiar] of familiars.entries()) {
-    const unlockCost = tier === 0 ? 50n : 40n * 1000n ** BigInt(tier);
+    const unlockCost = tier === 0 ? 100n : 40n * 1000n ** BigInt(tier);
     assert.equal(familiar.unlockCost, unlockCost);
     assert.equal(familiar.interval, [2, 3, 8, 5, 4, 4, 6, 10][tier]);
     assert.equal(familiar.baseDamage, [2n, 300n, 480000n, 130000000n, 48000000000n, 20000000000000n, 12000000000000000n, 10000000000000000000n][tier]);
@@ -575,14 +575,14 @@ test('weapon, speed, and enhancement prices use the intended base prices and exa
     assert.equal(familiar.enhancements[0].cost, roundShopCost(familiar.totals[5] * 2n));
   }
   const rat = familiars[0];
-  const unlockAndUpgrade = buyUpgrade({ ...start, essence: 108n }, { familiar: rat.id, quantity: 'max' });
+  const unlockAndUpgrade = buyUpgrade({ ...start, essence: 215n }, { familiar: rat.id, quantity: 'max' });
   assert.equal(unlockAndUpgrade.familiars.rat.level, 2);
   assert.equal(unlockAndUpgrade.essence, 0n);
   assert.deepEqual(
     Array.from({ length: 10 }, (_, level) => familiarOffer(rat, level, 1, 0n).cost),
-    [50n,58n,66n,76n,87n,101n,116n,133n,153n,176n],
+    [100n,115n,132n,152n,175n,201n,231n,266n,306n,352n],
   );
-  assert.equal(rat.enhancements[0].cost, 674n);
+  assert.equal(rat.enhancements[0].cost, 1348n);
 });
 
 test('version nine saves rescale remaining elite HP and retain purchases', () => {

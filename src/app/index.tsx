@@ -3,7 +3,7 @@ import { Expeditions, Proficiency, timeLeft } from '../components/Expeditions';
 import { buffs as expeditionEffects, buffDescription, expeditionLevel, unspent, type Buff, type Roster } from '../dungeon/expeditions';
 import { canLearn, talentPoints, talents, type Talent } from '../dungeon/talents';
 import { memo, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { Alert, Animated, AppState, BackHandler, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
+import { Alert, Animated, AppState, BackHandler, Easing, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
 import { openHealthConnectSettings } from 'react-native-health-connect';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { dpsWindowSeconds, readDps, type DamageSample } from '../dungeon/damageWindow';
@@ -16,7 +16,7 @@ import { EquipmentPanel, FragmentLine, LootPrompt } from '../components/Equipmen
 import { equippedBonuses, fragmentRarities, title, enchantingLevel, type CraftTarget, type GearAction, type SalvageSelection } from '../dungeon/equipment';
 import { attributeBonus, rollWisp, wispBalance, wispDelay, wisps, type Wisp } from '../dungeon/wisps';
 import { accessLevel, addEchoes, autoCastLevel, familiarEconomy, echoPowerUnits, legacyThresholds, type Echoes, prestigeLevel, prestigeThreshold, prestigeBalance, stepsPerCharge, ultimateWallet } from '../dungeon/balance';
-import { attributeUnlock, weaponType, criticalMultiplier, abilities, abilityBuffEndsAt, abilityCost, abilityDescription, activeSet, beastmasterActive, combatInterval, combatRageCapacity, abilityOptions, abilityReady, familiarCombatStats, attackDamage, autoCastSlots, currentEncounter, resolveAttack, levelProgress, nextAutoCast, pendingPoints, rageCapacity, upgradeCost, type Ability, type Attribute, type AutoCastMode, type Progress, type Upgrade } from '../dungeon/progression';
+import { attributeUnlock, weaponType, criticalMultiplier, abilities, abilityBuffEndsAt, abilityCost, abilityDescription, activeSet, beastmasterActive, combatInterval, combatRageCapacity, abilityOptions, abilityReady, familiarCombatStats, attackDamage, autoCastSlots, currentEncounter, resolveAttack, levelProgress, nextAutoCast, pendingPoints, rageCapacity, upgradeCost, type Ability, type Attribute, type AutoCastMode, type DamageHit, type Progress, type Upgrade } from '../dungeon/progression';
 import { expeditionAction, learnTalent, type ExpeditionAction, startPuzzle, moveRune, transmute, acknowledgeTutorial, acknowledgeEquipment, attack, collectWisp, convertEquipmentFragments, selectPortrait, craftEquipment, salvageEquipment, dismissAbility, equipmentAction, loadDungeon, pauseDungeon, prestigeDungeon, purchaseUpgrade, replayDungeon, resetAttributes, resetDungeon, setFamiliarQuantity, setAbilitySlot, setAutoCast, spendAttribute, type CombatAction } from '../dungeon/save';
 import { healthConnect } from '../steps/healthConnect';
 import { createMockStepProvider } from '../steps/mock';
@@ -114,6 +114,19 @@ function flashImpact(phase: Animated.Value, duration = combatImpactDuration) {
   }).start();
 }
 const damageDuration = 500;
+type VisibleHit = DamageHit & { id: number; expires: number };
+const splashes = {
+  50: require('../../assets/combat/resisted.png'),
+  100: require('../../assets/combat/normal.png'),
+  200: require('../../assets/combat/effective.png'),
+};
+
+function hitPosition(source: DamageHit['source']) {
+  if (source === 'character') return { x: 50, y: 0 };
+  if (source === 'bleed') return { x: 50, y: 26 };
+  const index = familiars.findIndex(familiar => familiar.id === source);
+  return { x: (index < 4 ? 12 : 70) + index % 2 * 18, y: index % 4 < 2 ? 0 : 26 };
+}
 const rewardDuration = 3000;
 const roadmap = [
   'Warrior and four starting slots', 'First ring slot and Familiar Expeditions',
@@ -198,12 +211,9 @@ export default function DungeonScreen() {
   const [message, setMessage] = useState('');
   const [dps, setDps] = useState<number | bigint>(0);
   const damageSamples = useRef<DamageSample[]>([]);
-  const [damageShown, setDamageShown] = useState<{ id: number; damage: bigint; critical: boolean; supercrit: boolean } | null>(null);
+  const [damageShown, setDamageShown] = useState<VisibleHit[]>([]);
   const [rewardShown, setRewardShown] = useState<{ id: number; xp: number; kind: 'ordinary' | 'guardian' | 'boss' } | null>(null);
   const feedbackId = useRef(0);
-  const nextFamiliarFeedback = useRef(0);
-  const criticalVisibleUntil = useRef(0);
-  const supercritVisibleUntil = useRef(0);
   const damageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const rewardTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const majorRewardUntil = useRef(0);
@@ -355,24 +365,20 @@ export default function DungeonScreen() {
           Animated.timing(siphon, { toValue: 1, duration: 320, useNativeDriver: true }).start();
         }
         damageSamples.current.push({ time, damage: result.damageDealt });
-        if (typeof action === 'object') {
-          for (const { id, index } of familiars) {
-            if (!action.familiarHits[id] || time < (nextFamiliarImpact.current[id] ?? 0)) continue;
-            nextFamiliarImpact.current[id] = time + combatImpactDuration;
-            flashImpact(familiarImpacts[index]);
-          }
-        } else if (action === 'auto') {
-          flashImpact(autoImpact);
+        for (const { source } of result.hits) {
+          const familiar = familiars.find(f => f.id === source);
+          if (!familiar || time < (nextFamiliarImpact.current[familiar.id] ?? 0)) continue;
+          nextFamiliarImpact.current[familiar.id] = time + combatImpactDuration;
+          flashImpact(familiarImpacts[familiar.index]);
         }
-        const showNormal = time >= criticalVisibleUntil.current && (typeof action === 'string' || time >= nextFamiliarFeedback.current);
-        if (result.supercrit || (result.critical && time >= supercritVisibleUntil.current) || showNormal) {
-          if (result.supercrit) supercritVisibleUntil.current = time + damageDuration;
-          if (result.critical) criticalVisibleUntil.current = time + damageDuration;
-          if (typeof action === 'object') nextFamiliarFeedback.current = time + damageDuration;
-          clearTimeout(damageTimer.current);
-          setDamageShown({ id: ++feedbackId.current, damage: result.damage, critical: result.critical, supercrit: result.supercrit });
-          damageTimer.current = setTimeout(() => setDamageShown(null), damageDuration);
-        }
+        if (action === 'auto') flashImpact(autoImpact);
+        const incoming = result.hits.map(hit => ({ ...hit, id: ++feedbackId.current, expires: time + damageDuration }));
+        setDamageShown(previous => [
+          ...previous.filter(old => old.expires > time && !incoming.some(hit => hit.source === old.source && hit.tier === old.tier)),
+          ...incoming,
+        ]);
+        clearTimeout(damageTimer.current);
+        damageTimer.current = setTimeout(() => setDamageShown([]), damageDuration);
       }
       const newItems = result.rolls?.flatMap(loot=>loot.id ? [loot.id] : []) ?? [];
       if (newItems.length) setLootQueue(queue=>[...new Set([...queue,...newItems])]);
@@ -477,7 +483,7 @@ export default function DungeonScreen() {
     setMessage('');
     clearTimeout(damageTimer.current);
     clearTimeout(rewardTimer.current);
-    setDamageShown(null);
+    setDamageShown([]);
     setRewardShown(null);
   }
 
@@ -946,11 +952,20 @@ export default function DungeonScreen() {
               <View pointerEvents="box-none" style={styles.arenaRow}>
                 <View pointerEvents="none" style={styles.arena}>
                   <View style={styles.damageSlot}>
-                    {damageShown && (
-                      <FloatingFeedback key={damageShown.id} duration={damageDuration}>
-                        <Text style={[styles.damageText, damageShown.critical && styles.criticalText, damageShown.supercrit && styles.supercritText]} numberOfLines={1} adjustsFontSizeToFit>{damageShown.supercrit ? '✦ SUPERCRIT ' : damageShown.critical && '✦ CRIT '}{formatValue(damageShown.damage)}</Text>
-                      </FloatingFeedback>
-                    )}
+                    {damageShown.map(hit => {
+                      const { x, y } = hitPosition(hit.source);
+                      const otherTiers = damageShown.filter(other => other.source === hit.source && other.tier < hit.tier);
+                      return (
+                        <View key={hit.id} style={[styles.hitAnchor, { left: `${x}%`, bottom: y + otherTiers.length * 18 }]}>
+                          <FloatingFeedback duration={damageDuration}>
+                            <View style={[styles.hitSplash, hit.tier > 0 && styles.criticalSplash]}>
+                              <Image resizeMode="stretch" style={styles.hitBackground} source={splashes[hit.affinity]} />
+                              <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.damageText, hit.tier > 0 && styles.criticalText, hit.tier === 2 && styles.supercritText]}>{formatValue(hit.damage)}</Text>
+                            </View>
+                          </FloatingFeedback>
+                        </View>
+                      );
+                    })}
                   </View>
                   {progress.hp > 0 ? (
                     <>
@@ -1599,10 +1614,14 @@ const styles = StyleSheet.create({
   buffText: { color: '#345748', textAlign: 'center', fontSize: 13 },
   arenaRow: { flex: 1, flexDirection: 'row' },
   enemy: { fontSize: 27, fontWeight: '700', color: '#182321', textAlign: 'center' },
-  damageSlot: { minHeight: 45, justifyContent: 'center' },
-  damageText: { fontSize: 18, fontWeight: '800', color: '#a7352c', textAlign: 'center' },
-  supercritText: { color: '#7620bd', textShadowColor: '#ebbaff', fontSize: 34 },
-  criticalText: { fontSize: 30, fontWeight: '900', color: '#a63b05', textShadowColor: '#ffd883', textShadowRadius: 5 },
+  damageSlot: { height: 45, width: '100%', maxWidth: 360 },
+  hitAnchor: { position: 'absolute', width: 76, marginLeft: -38, alignItems: 'center' },
+  hitSplash: { minWidth: 38, maxWidth: 60, height: 24, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
+  criticalSplash: { minWidth: 50, maxWidth: 72, height: 32 },
+  hitBackground: { position: 'absolute', width: '100%', height: '100%', alignSelf: 'center' },
+  damageText: { color: '#fff', fontSize: 14, fontWeight: '900', textShadowColor: '#000', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 2, includeFontPadding: false },
+  criticalText: { color: '#ffe454', fontSize: 20 },
+  supercritText: { color: '#ff9e36' },
   enemyEffects: { gap: 2 },
   sunderEffect: { fontSize: 11, color: '#80551c', fontWeight: '700', fontVariant: ['tabular-nums'] },
   healthRow: { width: '85%', maxWidth: 320, flexDirection: 'row', alignItems: 'center', gap: 5 },

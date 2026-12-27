@@ -150,7 +150,7 @@ export function attack(provider: string, expected: Progress, action: CombatActio
   return withLedgerTransaction(async (db) => {
     const current = await load(db, provider);
     const charge = await readAvailableCharge(db, provider);
-    const unchanged = { progress: current, charge, rolls: [], defeated: null, loot: null, damage: 0n, damageDealt: 0n, critical: false, supercrit: false };
+    const unchanged = { progress: current, charge, hits: [], rolls: [], defeated: null, loot: null, damage: 0n, damageDealt: 0n, critical: false, supercrit: false };
     if (current.runNumber !== expected.runNumber || current.offlineSince !== undefined || !isActive()) return unchanged;
     if ((action === 'bleed' || action === 'bloodFrenzy' || typeof action === 'object') && (current.floorId !== expected.floorId || current.encounterId !== expected.encounterId)) return unchanged;
 
@@ -179,7 +179,7 @@ export function attack(provider: string, expected: Progress, action: CombatActio
     } : first;
     const progress = { ...advanceClearedDungeon(result.progress), combatSavedAt: Math.max(now, current.combatSavedAt ?? now) };
     await save(db, provider, progress);
-    return { ...result, progress, charge: charge - move.spend, damage: move.damage, critical: move.critical, supercrit: move.supercrit };
+    return { ...result, progress, charge: charge - move.spend, hits: move.hits, damage: move.damage, critical: move.critical, supercrit: move.supercrit };
   });
 }
 

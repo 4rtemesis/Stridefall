@@ -61,6 +61,18 @@ test('weapon switching changes tap, auto and Terminate affinities while Crush, E
   assert.equal(attack(sharp,'ultimate').damage,attack({...sharp,dungeonIndex:0},'ultimate').damage);
 });
 
+test('simultaneous familiar hits report their own damage and affinity', () => {
+  const p = { ...startCampaign(), dungeonIndex: 4, familiars: {
+    rat: { level: 1, enhancements: [] }, golem: { level: 1, enhancements: [] },
+  } };
+  const move = attack(p, { familiarHits: { rat: 1, golem: 1 } });
+  assert.deepEqual(move.hits, [
+    { source: 'rat', damage: attack(p, { familiarHits: { rat: 1 } }).damage, affinity: 50, tier: 0 },
+    { source: 'golem', damage: attack(p, { familiarHits: { golem: 1 } }).damage, affinity: 200, tier: 0 },
+  ]);
+  assert.equal(move.damage, move.hits.reduce((sum, hit) => sum + hit.damage, 0n));
+});
+
 test('offline batches preserve half hits, mixed familiar types and the damage-to-Essence balance', () => {
   const start={...startCampaign(),dungeonIndex:3,hp:10n**34n,
     familiars:{rat:{level:1,enhancements:[]},wisp:{level:1,enhancements:[]}}};
