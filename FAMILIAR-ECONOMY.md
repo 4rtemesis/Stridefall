@@ -1,6 +1,6 @@
 # Familiar economy playtest
 
-> Historical playtest from before the Warrior overhaul. See [Warrior balance](WARRIOR-BALANCE.md) for current combat rules, HP, passive damage and simulation results.
+> Historical playtest. See the [damage affinity and recruitment playtest](PROGRESSION-REPORT.md#damage-affinities-and-dungeon-gated-recruitment-save-version-26) for current rules and campaign timings.
 
 **The 20 trillion Essence Dragon is affordable around day seven.** Two casual players who prioritized the Dragon bought it at 6.67 and 7.00 elapsed days in Dungeon 11. Following the simulator's usual infusion-first rule delayed both purchases until day 9.33 in Dungeon 12. Both approaches reached Legacy 9 at Dungeon 20, Floor 10, after 27.7–28.7 days.
 

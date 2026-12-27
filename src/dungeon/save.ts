@@ -1,4 +1,4 @@
-import { accessLevel } from './balance.ts';
+import { roundRatio, accessLevel } from './balance.ts';
 import { allocate, claim, dispatch, refresh, type Trait } from './expeditions';
 import type { FamiliarId } from './familiars';
 import { canLearn, type Talent } from './talents';
@@ -8,7 +8,7 @@ import { convertFragments, portraits, type Portrait, type FragmentTier, equipped
 import { colors, emptyDust, newBoard, puzzleMove, puzzleMoves, stepsPerAttempt, type Color } from './runes';
 import type { Wisp } from './wisps';
 import { settleRuneCharge, runeWallet, readAvailableCharge, resetRunSteps, spendCharge, withLedgerTransaction } from '../steps/ledger';
-import { abilities, upgradeCost, activeSet, allocatePoint, respecAttributes, ascend, catchWisp, combatRageCapacity, assignAbilitySlot, beginNextRun, buyUpgrade, configureAutoCast, levelProgress, migrateCampaign, nextAutoCast, prestigeReward, resolveAttack, serializeCampaign, startCampaign, strike, type Ability, type Attack, type Attribute, type AutoCastMode, type Progress, type Upgrade } from './progression';
+import { currentEncounter, titanPercent, abilities, upgradeCost, activeSet, allocatePoint, respecAttributes, ascend, catchWisp, combatRageCapacity, assignAbilitySlot, beginNextRun, buyUpgrade, configureAutoCast, levelProgress, migrateCampaign, nextAutoCast, prestigeReward, resolveAttack, serializeCampaign, startCampaign, strike, type Ability, type Attack, type Attribute, type AutoCastMode, type Progress, type Upgrade } from './progression';
 
 export function loadDungeon(provider: string, now = Date.now()) {
   return withLedgerTransaction(async (db) => {
@@ -150,7 +150,7 @@ export function attack(provider: string, expected: Progress, action: CombatActio
   return withLedgerTransaction(async (db) => {
     const current = await load(db, provider);
     const charge = await readAvailableCharge(db, provider);
-    const unchanged = { progress: current, charge, defeated: null, loot: null, damage: 0n, damageDealt: 0n, critical: false, supercrit: false };
+    const unchanged = { progress: current, charge, rolls: [], defeated: null, loot: null, damage: 0n, damageDealt: 0n, critical: false, supercrit: false };
     if (current.runNumber !== expected.runNumber || current.offlineSince !== undefined || !isActive()) return unchanged;
     if ((action === 'bleed' || action === 'bloodFrenzy' || typeof action === 'object') && (current.floorId !== expected.floorId || current.encounterId !== expected.encounterId)) return unchanged;
 
@@ -161,10 +161,15 @@ export function attack(provider: string, expected: Progress, action: CombatActio
     if (!move || (move.spend > 0 && !(await spendCharge(db, provider, move.spend)))) return unchanged;
 
     const first = strike(move.progress, move.damage, false, now);
-    const extra = action === 'ultimate' && current.talents?.overflow && first.progress.hp && move.damage > first.damageDealt
-      ? strike(first.progress,move.damage-first.damageDealt,false,now) : undefined;
+    let extra;
+    if (action === 'ultimate' && current.talents?.overflow && first.progress.hp && move.damage > first.damageDealt) {
+      const rank = equippedBonuses(current.gear).effects.titan;
+      const carry = roundRatio((move.damage-first.damageDealt) * BigInt(titanPercent(currentEncounter(first.progress).enemy.kind,rank)),
+        BigInt(titanPercent(currentEncounter(current).enemy.kind,rank)));
+      extra = strike(first.progress,carry,false,now);
+    }
     const result = extra ? {
-      progress:extra.progress, damageDealt:first.damageDealt+extra.damageDealt,
+      rolls:[...(first.rolls ?? []), ...(extra.rolls ?? [])], progress:extra.progress, damageDealt:first.damageDealt+extra.damageDealt,
       defeated:extra.defeated && first.defeated ? {...extra.defeated,xp:first.defeated.xp+extra.defeated.xp} : first.defeated,
       loot: {
         fragments: addFragments(addFragments(emptyFragments(), first.loot?.fragments), extra.loot?.fragments),
@@ -243,7 +248,7 @@ export function startPuzzle(provider: string, expectedSequence: number) {
 export function moveRune(provider: string, id: number, moves: number, a: number, b: number) {
   return update(provider, p => {
     const session = p.gear.puzzle;
-    if (!session || session.id !== id || session.moves !== moves) return p;
+    if (accessLevel(p.gear) < enchantingLevel || !session || session.id !== id || session.moves !== moves) return p;
     const puzzle = puzzleMove(session, a, b);
     if (puzzle === session) return p;
     const runes = { ...p.gear.runes };

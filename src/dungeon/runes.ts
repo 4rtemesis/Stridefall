@@ -10,17 +10,37 @@ export const stepsPerAttempt = 2000;
 export const hoursPerPassiveAttempt = 4;
 export const msPerRuneUnit = hoursPerPassiveAttempt * 3_600_000 / stepsPerAttempt;
 export const puzzleMoves = 15;
+export const comboLimit = 30;
+export const comboWindow = 1000;
+export const stillnessDelay = 30_000;
+
+function recipe(name: string, value: number, unit: string, required: Color[]) {
+  const price = required.length === 1 ? 30 : required.length === 5 ? 6 : 12;
+  const cost: Partial<Dust> = Object.fromEntries(required.map(color => [color, price]));
+  return {name, value, unit, cost};
+}
 export const recipes = {
-  berserking: { name: 'Berserking', description: '+12% manual attack damage', cost: { crimson: 20 } },
-  fury: { name: 'Arcane Fury', description: '+12% direct ability damage', cost: { crimson: 10, azure: 15 } },
-  chorus: { name: 'Spirit Chorus', description: '+15% familiar damage', cost: { crimson: 10, violet: 15 } },
-  stride: { name: 'Longstride', description: '+25% ultimate damage', cost: { verdant: 20 } },
-  harvest: { name: 'Essence Steal', description: '+5% Essence generation per rank', cost: { violet: 10, golden: 15 } },
-  harmony: { name: 'Harmony', description: '+1 to each of the six attributes per rank', cost: { crimson: 10, azure: 10, violet: 10, verdant: 10, golden: 10 } },
-  flurry: { name: 'Flurry', description: '+1% manual tap damage per stack per rank (max 30, resets after 1s)', cost: { crimson: 15, azure: 15 } },
-  titan: { name: 'Titan Slayer', description: '+12% final boss damage', cost: { crimson: 25, verdant: 15 } },
-} as const;
+  flurry: recipe('Flurry',1,'% manual damage per combo stack',['crimson']),
+  persistence: recipe('Persistence',3,'% timed ability duration',['azure']),
+  empowered: recipe('Empowered',5,'% intrinsic item attributes',['violet']),
+  stillness: recipe('Stillness',2,'% damage after 30 seconds idle',['verdant']),
+  scavenger: recipe('Scavenger',3,'% scraps earned',['golden']),
+  stride: recipe('Longstride',10,'% ultimate damage',['crimson','verdant']),
+  wisdom: recipe('Wisdom',3,'% experience gained',['violet','golden']),
+  titan: recipe('Titan Slayer',5,'% guardian and boss damage',['crimson','azure','verdant']),
+  resonance: recipe('Resonance',5,'% temporary wisp buff duration',['azure','violet','golden']),
+  harmony: recipe('Harmony',1,' to all six attributes',[...colors]),
+};
 export type Recipe = keyof typeof recipes;
+export function rankedEffect(id: Recipe, rank: number) {
+  const amount = recipes[id].value * rank;
+  return (amount < 0 ? '' : '+') + amount + recipes[id].unit + (id === 'flurry' ? ' · Maximum ' + (amount < 0 ? '' : '+') + amount * comboLimit + '%' : '');
+}
+export const previousCosts: Record<string, Partial<Dust>> = {
+  berserking:{crimson:20}, fury:{crimson:10,azure:15}, chorus:{crimson:10,violet:15}, harvest:{violet:10,golden:15},
+  flurry:{crimson:15,azure:15}, stride:{verdant:20}, titan:{crimson:25,verdant:15},
+  harmony:{crimson:10,azure:10,violet:10,verdant:10,golden:10},
+};
 export type Puzzle = { id: number; board: Color[]; moves: number; earned: Dust };
 const size = 6;
 function matches(board: Color[]) {

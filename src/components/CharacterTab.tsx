@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { Image, Pressable, Text, View } from 'react-native';
 import {
   attributeIds,
   equippedBonuses,
   itemById,
   portraits,
+  setSummary,
   slotNames,
   slotRequirement,
   slotUnlocked,
@@ -12,19 +13,18 @@ import {
   type Attribute,
   type Portrait,
   type Slot,
-  type Stats,
 } from '../dungeon/equipment';
 import { formatValue } from '../dungeon/format';
 import {
   attributeCap,
+  effectiveAttributes, criticalChance, combatInterval, combatAutoRage, combatRageCapacity, masteryMultiplier, powerMultiplier, attacksPerSecond, rageCapacity,
   attributes,
   attributeUnlock,
   levelProgress,
   pendingPoints,
-  rageCapacity,
-  specialization,
   type Progress,
 } from '../dungeon/progression';
+import { familiarDamageBonus } from '../dungeon/familiars';
 import { wispBalance } from '../dungeon/wisps';
 import { artwork, Button, EquipmentTile, faces, StatIcon, ui } from './ArmoryKit';
 
@@ -32,14 +32,14 @@ export type CharacterActions = {
   allocate: (stat: Attribute) => void;
   reset: () => void;
   attributeError: boolean;
-  effect: (stat: Attribute, rank: number, progress: Progress, clock: number) => string;
 };
 type Props = CharacterActions & {
   p: Progress;
+  height: number;
   clock: number;
   width: number;
-  values: Stats;
   selected?: string;
+  dismissInspection: () => void;
   inspect: (id: string) => void;
   replace: (slot: Slot) => void;
   customize: () => void;
@@ -47,24 +47,35 @@ type Props = CharacterActions & {
 
 export function CharacterTab({
   p,
+  height,
   clock,
   width,
-  values,
   selected,
   inspect,
+  dismissInspection,
   replace,
   customize,
   allocate,
   reset,
-  effect,
   attributeError,
 }: Props) {
   const [detail, show] = useState<Attribute>();
   const { gear } = p;
   const level = levelProgress(p.xp);
   const gearStats = equippedBonuses(gear).stats;
+  const stats = effectiveAttributes(p,clock);
+  function currentEffect(stat: Attribute) {
+    switch(stat) {
+      case 'damage': return '+'+formatValue((powerMultiplier(stats.damage)-1)*100)+'% attack damage';
+      case 'critical': return formatValue(criticalChance(p,clock))+'% critical chance';
+      case 'haste': return (1000/combatInterval(p,clock)).toFixed(2)+' attacks/s (+'+Math.round(100*(attacksPerSecond(stats.haste)/attacksPerSecond(0)-1))+'%)';
+      case 'autoRage': return formatValue(combatAutoRage(p,clock))+' rage per auto';
+      case 'familiarDamage': return '+'+formatValue(familiarDamageBonus(stats.familiarDamage))+'% familiar damage';
+      case 'abilityPower': return formatValue(masteryMultiplier(stats.abilityPower))+'× potency · +'+(combatRageCapacity(p,clock)-rageCapacity(0))+' maximum rage';
+    }
+  }
   const points = pendingPoints(p);
-  const size = Math.min(96, Math.floor(width * 0.245));
+  const size = Math.max(40, Math.min(86, Math.floor(width * 0.22), Math.floor((height - 370) / 3)));
   const portrait = gear.portrait ?? portraits[0];
   function socket(slot: Slot) {
     const id = gear.equipped[slot];
@@ -104,9 +115,8 @@ export function CharacterTab({
       </Pressable>
     );
   }
-  const rings = slotUnlocked(gear, 'ring');
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={ui.stack}>
+    <View style={{ flex: 1, gap: 4 }}>
       <View style={ui.row}>
         <Text style={[ui.heading, ui.flex]}>Warrior · Lv. {level.level}</Text>
         <Text style={ui.muted}>
@@ -131,7 +141,7 @@ export function CharacterTab({
         <View style={{ gap: 6 }}>
           {socket('helmet')}
           {socket('chestguard')}
-          {rings && socket('ring')}
+          {socket('ring')}
         </View>
         <View
           style={[
@@ -180,8 +190,15 @@ export function CharacterTab({
         <View style={{ gap: 6 }}>
           {socket('legguards')}
           {socket('boots')}
-          {rings && socket('ring2')}
+          {socket('ring2')}
         </View>
+      </View>
+      <View style={ui.wrap}>
+        {Array.from(setSummary(gear, attributes), ([key, set]) => (
+          <Text key={key} style={ui.muted} accessibilityLabel={set.name + ', ' + set.pair}>
+            {set.name} {set.pieces}/{set.full ? 4 : 2}
+          </Text>
+        ))}
       </View>
       <View style={ui.row}>
         <Text style={[ui.heading, ui.flex]}>Attributes</Text>
@@ -190,75 +207,73 @@ export function CharacterTab({
         </Text>
       </View>
       {attributeIds.map((stat) => {
-        const rank = p.attributes[stat],
-          bonus = values[stat] - rank;
-        const next = { ...p, attributes: { ...p.attributes, [stat]: rank + 1 } };
+        const rank = p.attributes[stat];
+        const bonus = gearStats[stat];
         const expanded = detail === stat;
+        const available = points > 0 && rank < attributeCap;
+        const name = attributes[stat].name;
         return (
-          <View key={stat} style={[ui.panel, { paddingVertical: 4 }, expanded && { borderColor: '#a5804e' }]}>
-            <View style={ui.row}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded }}
-                onPress={() => show(expanded ? undefined : stat)}
-                style={[ui.flex, ui.row, { minHeight: 44 }]}
-              >
-                <StatIcon stat={stat} size={20} />
-                <View style={ui.flex}>
-                  <Text style={ui.label}>{attributes[stat].name}</Text>
-                  <Text style={ui.muted}>
-                    {rank} allocated · +{bonus} bonus
-                  </Text>
-                </View>
-                <Text style={ui.heading}>{values[stat]}</Text>
-                <Text style={ui.muted}>{expanded ? '−' : '›'}</Text>
-              </Pressable>
-              {points > 0 && (
-                <Button
-                  label="＋"
-                  hint={'Spend one point on ' + attributes[stat].name}
-                  primary
-                  disabled={rank >= attributeCap}
-                  onPress={() => allocate(stat)}
-                />
-              )}
-            </View>
-            {expanded && (
-              <View style={{ gap: 5, paddingBottom: 8 }}>
-                <Text style={ui.muted}>
-                  {rank}/{attributeCap} allocated + {gearStats[stat]} equipment + {bonus - gearStats[stat]}{' '}
-                  temporary
-                </Text>
-                <Text style={ui.muted}>{attributes[stat].bonus}</Text>
-                <Text style={ui.label}>
-                  {effect(stat, values[stat], p, clock)}
-                  {rank < attributeCap ? ' → ' + effect(stat, values[stat] + 1, next, clock) : ' · Max'}
-                  {stat === 'haste' ? ' per attack' : ''}
-                  {stat === 'abilityPower' ? ' · ' + rageCapacity(values[stat]) + ' max rage' : ''}
-                </Text>
-                {specialization[stat].map((description, i) => {
-                  const threshold = (i + 1) * 25;
-                  return (
-                    <Text key={description} style={[ui.muted, rank >= threshold && ui.gold]}>
-                      {rank >= threshold ? '◆' : '◇'} {Math.min(threshold, rank)}/{threshold} · {description}
-                    </Text>
-                  );
-                })}
+          <View
+            key={stat}
+            style={[
+              ui.panel,
+              ui.row,
+              { paddingHorizontal: 8, paddingVertical: 0, gap: 0 },
+              expanded && ui.chosen,
+            ]}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={name + ', ' + (rank + bonus) + ', ' + bonus + ' from gear'}
+              accessibilityState={{ expanded }}
+              onPress={() => {
+                dismissInspection();
+                show(expanded ? undefined : stat);
+              }}
+              style={[ui.flex, { justifyContent: 'center', minHeight: expanded ? 52 : detail ? 26 : 32 }]}
+            >
+              <View style={ui.row}>
+                <StatIcon stat={stat} size={18} />
+                <Text style={ui.label}>{rank + bonus}</Text>
+                {!!bonus && <Text style={ui.gold}>(+{bonus})</Text>}
+                {expanded && <Text style={ui.label}>{name}</Text>}
               </View>
-            )}
+              {expanded && (
+                <Text style={ui.muted}>
+                  {stat === 'abilityPower'
+                    ? '+10% ability potency and +5 maximum rage per point'
+                    : attributes[stat].bonus + ' per point'}{' · '+currentEffect(stat)}
+                </Text>
+              )}
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={'Spend one point on ' + name}
+              accessibilityState={{ disabled: !available }}
+              disabled={!available}
+              onPress={() => {
+                dismissInspection();
+                allocate(stat);
+              }}
+              style={{ width: 40, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Text style={[ui.heading, !available && { color: '#737b89' }]}>＋</Text>
+            </Pressable>
           </View>
         );
       })}
-      {!rings && <Text style={ui.muted}>Ring slots unlock at Legacy 1 and 3.</Text>}
       {attributeError && <Text style={ui.down}>Could not save the attribute. Try again.</Text>}
       {level.level >= attributeUnlock && (
         <Button
           label={'Reset attributes · ' + wispBalance.respecCost + ' Aether'}
           disabled={p.aether < wispBalance.respecCost || !Object.values(p.attributes).some(Boolean)}
-          onPress={reset}
+          onPress={() => {
+            dismissInspection();
+            reset();
+          }}
         />
       )}
-    </ScrollView>
+    </View>
   );
 }
 

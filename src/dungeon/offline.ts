@@ -1,3 +1,4 @@
+import { stillnessDelay } from './runes.ts';
 import { combatBalance, exactEchoes, type Echoes } from './balance.ts';
 import { emptyFragments, fragmentRarities, type Fragments, equippedBonuses, setBalance } from './equipment.ts';
 import { familiars, type FamiliarHits } from './familiars.ts';
@@ -111,8 +112,10 @@ export function simulateOffline(
         progress = beginNextRun(progress);
       }
       onDefeat?.(result.defeated.kind, time, result.progress);
-      summary.equipment += Number(Boolean(result.loot?.id || result.loot?.duplicate));
-      summary.duplicates += Number(Boolean(result.loot?.duplicate));
+      for (const loot of result.rolls ?? []) {
+        summary.equipment += Number(Boolean(loot.id || loot.duplicate));
+        summary.duplicates += Number(Boolean(loot.duplicate));
+      }
       if (result.defeated.kind !== 'ordinary') {
         summary.elite = result.defeated.kind;
         summary.floors++;
@@ -141,17 +144,23 @@ export function simulateOffline(
     const set = activeSet(progress);
     if (set === 'beastmaster' && progress.manualAt + setBalance.idleMs > now)
       staticUntil = Math.min(staticUntil, progress.manualAt + setBalance.idleMs - start);
+    const idleAt = (progress.lastActivityAt ?? progress.manualAt) + stillnessDelay;
+    if (equippedBonuses(progress.gear).effects.stillness && idleAt > now) staticUntil = Math.min(staticUntil,idleAt-start);
     const stableSet = !set || ['assassin', 'bloodreaver', 'commander', 'berserker', 'beastmaster',
       'spellblade', 'spellweaver', 'channeler', 'overlord'].includes(set)
       || (progress.rage >= capacity && ['ravager', 'soulbinder'].includes(set));
     if (stableSet && staticUntil - time > 1) {
-      const normalDamage = resolveAttack(progress, 'auto', 0, now, () => 1)!.damage;
-      const criticalDamage = resolveAttack(progress, 'auto', 0, now, () => 0)!.damage;
+      const halfRemainder = BigInt(progress.affinityRemainder ?? 0);
+      function autoUnits(roll:number) {
+        const hit = resolveAttack(progress,'auto',0,now,()=>roll)!;
+        return 2n * hit.damage + BigInt(hit.progress.affinityRemainder ?? 0) - halfRemainder;
+      }
+      const normalUnits = autoUnits(1), criticalUnits = autoUnits(0);
       const familiarDamage = attackers.map(({ familiar }) => familiarHitDamage(progress, familiar, now));
       const countAt = (until: number, period: number) => Math.floor(activeTime(until) / period);
       const maxDamage = (until: number) => {
         const taps = countAt(until, interval) - autoHits;
-        return criticalDamage * BigInt(taps) + attackers.reduce((total, attacker, index) =>
+        return (criticalUnits * BigInt(taps) + halfRemainder) / 2n + attackers.reduce((total, attacker, index) =>
           total + familiarDamage[index] * BigInt(Math.floor(until / attacker.period) - attacker.hits), BigInt(progress.familiarRemainder??0)) / familiarUnit;
       };
       let low = Math.ceil(time) - 1;
@@ -174,7 +183,8 @@ export function simulateOffline(
         // The low and high damage probes bracket either normal/crit or crit/supercrit.
         const highHits = criticalHits(taps, supercrit || any, random);
         const crits = any === 1 ? taps : highHits;
-        let damage = normalDamage * BigInt(taps - highHits) + criticalDamage * BigInt(highHits);
+        const autoHalf = normalUnits * BigInt(taps - highHits) + criticalUnits * BigInt(highHits) + halfRemainder;
+        let damage = autoHalf / 2n;
         autoHits += taps;
         let petUnits=BigInt(progress.familiarRemainder??0);
         attackers.forEach((attacker, index) => {
@@ -184,7 +194,7 @@ export function simulateOffline(
         });
         damage+=petUnits/familiarUnit;
         const batch = offlineStrike({
-          ...progress, ...(petUnits || progress.familiarRemainder ? {familiarRemainder:Number(petUnits%familiarUnit)} : {}), rage: Math.min(capacity, progress.rage + taps * combatAutoRage(progress, now) + ((Number(perkRank(progress,'critical',now) >= 50) + Number(rings.has('well'))) * crits * 3)),
+          ...progress, ...(autoHalf % 2n || halfRemainder ? {affinityRemainder:Number(autoHalf % 2n)} : {}), ...(petUnits || progress.familiarRemainder ? {familiarRemainder:Number(petUnits%familiarUnit)} : {}), rage: Math.min(capacity, progress.rage + taps * combatAutoRage(progress, now) + ((Number(perkRank(progress,'critical',now) >= 50) + Number(rings.has('well'))) * crits * 3)),
           exploitReady: progress.exploitReady || (crits > 0 && levelProgress(progress.xp).level >= abilities.exploit.level),
         }, damage, start + low);
         // Simulation telemetry only. Attribute a mixed batch by its pre-rounding damage shares.

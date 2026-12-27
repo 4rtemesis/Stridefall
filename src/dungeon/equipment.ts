@@ -1,5 +1,5 @@
 import { accessLevel, scrapReward } from './balance.ts';
-import { colors, emptyDust, recipes, type Dust, type Puzzle, type Recipe } from './runes.ts';
+import { colors, emptyDust, previousCosts, recipes, type Dust, type Puzzle, type Recipe } from './runes.ts';
 
 export const warrior = { id: 'warrior', resource: 'Rage', armor: 'Plate' } as const;
 export const attributeIds = ['damage', 'critical', 'haste', 'familiarDamage', 'abilityPower', 'autoRage'] as const;
@@ -12,7 +12,7 @@ export const slots = [...armorSlots, 'ring', 'ring2'] as const;
 export type Slot = typeof slots[number];
 export const slotNames: Record<Slot, string> = { helmet: 'Head', chestguard: 'Chest', legguards: 'Legs', boots: 'Feet', ring: 'First ring', ring2: 'Second ring' };
 export const maxRecipeRank = 10;
-export const enchantingLevel = 2;
+export const enchantingLevel = 4;
 export const slotRequirement = (slot: Slot) => slot === 'ring' ? 1 : slot === 'ring2' ? 3 : 0;
 export const rarities = ['common', 'uncommon', 'rare', 'epic'] as const;
 export type Rarity = typeof rarities[number];
@@ -184,7 +184,7 @@ export const rareBonus = (item: Item) => {
 };
 
 export type Enchantment = { stat: Attribute; level: number };
-export type OwnedItem = { copies?: number; rank: number; variation?: number; recipe?: Recipe; recipeRank?: number; enchantment?: Enchantment; locked?: boolean; isNew?: boolean };
+export type OwnedItem = { copies?: number; rank: number; variation?: number; recipe?: Recipe; recipeRank?: number; invested?: Partial<Dust>; enchantment?: Enchantment; locked?: boolean; isNew?: boolean };
 export const fragmentRarities = rarities.filter(rarity => rarity !== 'common');
 export type Fragments = Record<typeof fragmentRarities[number], number>;
 const fragmentLoot = (rarity: Rarity, count: number) =>
@@ -192,7 +192,7 @@ const fragmentLoot = (rarity: Rarity, count: number) =>
 export const emptyFragments = (): Fragments => ({ uncommon: 0, rare: 0, epic: 0 });
 export const portraits = ['ember', 'frost', 'thorn', 'dusk'] as const;
 export type Portrait = typeof portraits[number];
-export type Gear = { portrait?: Portrait; forgeRevision?: number; fragments: Fragments; retainedLevel?: number; legacyRing?: boolean; runes: Dust; puzzle?: Puzzle; sequence: number; firstGuardian?: boolean; dust: number; prestigeLevel: number; owned: Record<string, OwnedItem>; equipped: Partial<Record<Slot, string>>; scraps: number; highestDungeon: number };
+export type Gear = { scrapRemainder?: number; portrait?: Portrait; forgeRevision?: number; fragments: Fragments; retainedLevel?: number; legacyRing?: boolean; runes: Dust; puzzle?: Puzzle; sequence: number; firstGuardian?: boolean; dust: number; prestigeLevel: number; owned: Record<string, OwnedItem>; equipped: Partial<Record<Slot, string>>; scraps: number; highestDungeon: number };
 export const startGear = (prestigeLevel = 0): Gear => ({ fragments: emptyFragments(), runes: emptyDust(), sequence: 0, dust: 0, prestigeLevel, owned: {}, equipped: {}, scraps: 0, highestDungeon: 1 });
 const rarityTier = (dungeon: number, ordinary = true) => (ordinary ? gearBalance.rarityDungeons : gearBalance.guardianDungeons).filter(threshold => dungeon >= threshold).length - 1;
 const randomIndex = (length: number, random: () => number) => Math.min(length - 1, Math.floor(random() * length));
@@ -201,6 +201,39 @@ export const itemStats = (item: Item, rank: number, variation = 0) => attributeI
   const shift = item.set ? variation * (sets[item.set][0] === stat ? 1 : -1) : 0;
   return base ? [[stat, Math.round((base + shift) * (100 + 10 * rank) / 100)] as const] : [];
 });
+export function ownedItemStats(item: Item, owned: OwnedItem) {
+  const factor = owned.recipe === 'empowered' ? recipes.empowered.value * (owned.recipeRank ?? 1) : 0;
+  return itemStats(item, owned.rank, owned.variation).map(([stat,n]) => [stat, Math.round(n*(100+factor)/100)] as const);
+}
+export function compatibleRecipe(item: Item, id: Recipe) {
+  return id !== 'empowered' || Object.values(item.stats).some(Boolean);
+}
+function investedDust(owned: OwnedItem, color: keyof Dust) {
+  if (owned.invested) return owned.invested[color] ?? 0;
+  return owned.recipe ? (recipes[owned.recipe].cost[color] ?? 0) * (owned.recipeRank ?? 1) : 0;
+}
+export function migrateRecipes(gear: Gear): Gear {
+  const owned = {...gear.owned}, runes = {...gear.runes};
+  for (const [id, entry] of Object.entries(owned)) {
+    if (!entry.recipe || !previousCosts[entry.recipe]) continue;
+    const invested: Partial<Dust> = {};
+    for (const color of colors) {
+      const cost = (previousCosts[entry.recipe][color] ?? 0) * (entry.recipeRank ?? 1);
+      if (cost) invested[color] = cost;
+      if (!recipes[entry.recipe]) runes[color] += cost;
+    }
+    if (recipes[entry.recipe]) owned[id] = {...entry, invested};
+    else {
+      const {recipe: _old, recipeRank: _rank, ...rest} = entry;
+      owned[id] = rest;
+    }
+  }
+  return {...gear, owned, runes};
+}
+export function scrapIncome(gear: Gear, amount: number) {
+  const points = Math.max(0,amount) * recipes.scavenger.value * (equippedBonuses(gear).effects.scavenger ?? 0) + (gear.scrapRemainder ?? 0);
+  return { scraps: gear.scraps + amount + Math.floor(points/100), ...(points > 0 && {scrapRemainder:points%100}) };
+}
 export const slotUnlocked = (gear: Gear, slot: Slot) =>
   accessLevel(gear) >= slotRequirement(slot) || (slot === 'ring2' && !!gear.legacyRing);
 const bonusCache = new WeakMap<Gear, ReturnType<typeof computeBonuses>>();
@@ -227,11 +260,11 @@ function computeBonuses(gear: Gear) {
     if (recipe) {
       const rank = gear.owned[item.id].recipeRank ?? 1;
       effects[recipe] = (effects[recipe] ?? 0) + rank;
-      if (recipe === 'harmony') for (const stat of attributeIds) stats[stat] += rank;
+      if (recipe === 'harmony') for (const stat of attributeIds) stats[stat] += rank * recipes.harmony.value;
     }
     const enchantment = gear.owned[item.id].enchantment;
     if (enchantment) stats[enchantment.stat] += enchantment.level;
-    for (const [stat, value] of itemStats(item, gear.owned[item.id].rank, gear.owned[item.id].variation)) stats[stat] += value;
+    for (const [stat, value] of ownedItemStats(item, gear.owned[item.id])) stats[stat] += value;
     const motif = rareSet(item);
     if (motif) {
       const count = (rareCounts.get(motif) ?? 0) + 1;
@@ -292,11 +325,11 @@ export function craftIssue(gear: Gear, target: CraftTarget) {
 }
 export const canCraft = (gear: Gear, target: CraftTarget) => !craftIssue(gear, target);
 export type Loot = { id?: string; scraps: number; duplicate?: boolean; fragments?: Partial<Fragments> };
-export function rollLoot(gear: Gear, kind: keyof typeof gearBalance.loot, random: () => number, dungeon = gear.highestDungeon, floor = 2, bonusDrop = 0): Loot {
+export function rollLoot(gear: Gear, kind: keyof typeof gearBalance.loot, random: () => number, dungeon = gear.highestDungeon, floor = 2, bonusDrop = 0, previewNext = false): Loot {
   const tutorialFloor = dungeon === 1 && floor === 1;
   const ordinary = kind === 'ordinary';
   if (tutorialFloor && ordinary) return { scraps: 0 };
-  const tier = rarityTier(dungeon, ordinary);
+  const tier = Math.max(rarityTier(dungeon, ordinary), previewNext ? rarityTier(dungeon+1) : 0);
   const rarity = rarities[tier];
   const [low, high] = gearBalance.scrapDrops[rarity];
   if (kind === 'guardian' && random() >= gearBalance.loot.guardian.drop / 100) {
@@ -328,7 +361,7 @@ export function addFragments(current: Fragments, delta?: Partial<Fragments>): Fr
 export function collect(gear: Gear, loot: Loot): Gear {
   const owned = loot.id && gear.owned[loot.id];
   const item = owned ? { ...owned, copies: (owned.copies ?? 1) + 1 } : { rank: 0, isNew: true };
-  return { ...gear, fragments: addFragments(gear.fragments, loot.fragments), scraps: gear.scraps + loot.scraps, owned: loot.id ? { ...gear.owned, [loot.id]: item } : gear.owned };
+  return { ...gear, fragments: addFragments(gear.fragments, loot.fragments), ...scrapIncome(gear, loot.scraps), owned: loot.id ? { ...gear.owned, [loot.id]: item } : gear.owned };
 }
 export function markGearSeen(gear: Gear, ids: string[]): Gear {
   const fresh = ids.filter(id => gear.owned[id]?.isNew);
@@ -384,7 +417,7 @@ export function salvagePreview(gear: Gear, inventory: Item[]) {
     if (item.rarity !== 'common') fragments[item.rarity] += copies * gearBalance.salvageFragments;
     scraps += copies * salvageYield(item);
   }
-  return { selection, count, scraps, fragments };
+  return { selection, count, scraps: scrapIncome(gear,scraps).scraps - gear.scraps, fragments };
 }
 
 // Recheck protection in the save transaction and cap each stack at the confirmed count.
@@ -403,7 +436,7 @@ export function salvageSelected(gear: Gear, selection: SalvageSelection): Gear {
     if (sold === copies) delete owned[item.id];
     else owned[item.id] = { ...entry, copies: copies - sold };
   }
-  return scraps ? { ...gear, owned, scraps: gear.scraps + scraps, fragments } : gear;
+  return scraps ? { ...gear, owned, ...scrapIncome(gear,scraps), fragments } : gear;
 }
 
 export function changeGear(gear: Gear, action: GearAction, id: string): Gear {
@@ -422,17 +455,19 @@ export function changeGear(gear: Gear, action: GearAction, id: string): Gear {
   if (action === 'equip') return equipped ? gear : { ...gear, equipped: { ...gear.equipped, [item.slot]: id } };
   if (action === 'unequip') return equipped ? { ...gear, equipped: { ...gear.equipped, [worn!]: undefined } } : gear;
   if (action === 'disenchant') {
-    if (accessLevel(gear) < enchantingLevel || (!owned.recipe && !owned.enchantment)) return gear;
+    if (!equipped || accessLevel(gear) < enchantingLevel || (!owned.recipe && !owned.enchantment)) return gear;
     const runes = { ...gear.runes };
-    if (owned.recipe) for (const [color, amount] of Object.entries(recipes[owned.recipe].cost))
-      runes[color as keyof Dust] += Math.floor(amount * (owned.recipeRank ?? 1) / 2);
-    const { recipe: _recipe, recipeRank: _rank, enchantment: _enchantment, ...clean } = owned;
+    if (owned.recipe) for (const color of colors) {
+      const amount = investedDust(owned,color);
+      runes[color] += Math.floor(amount / 2);
+    }
+    const { recipe: _recipe, recipeRank: _rank, invested: _spent, enchantment: _enchantment, ...clean } = owned;
     return { ...gear, runes, owned: { ...gear.owned, [id]: clean } };
   }
   if (action === 'lock') return { ...gear, owned: { ...gear.owned, [id]: { ...owned, locked: !owned.locked } } };
   if (typeof action === 'object') {
     const recipe = recipes[action.recipe];
-    if (!recipe || accessLevel(gear) < enchantingLevel || owned.recipe !== action.previous) return gear;
+    if (!equipped || !recipe || !compatibleRecipe(item,action.recipe) || accessLevel(gear) < enchantingLevel || owned.recipe !== action.previous) return gear;
     const recipeRank = owned.recipe === action.recipe ? (owned.recipeRank ?? 1) + 1 : 1;
     if (recipeRank > maxRecipeRank) return gear;
     const cost: Partial<Dust> = recipe.cost;
@@ -441,7 +476,12 @@ export function changeGear(gear: Gear, action: GearAction, id: string): Gear {
       runes[color] -= cost[color] ?? 0;
       if (runes[color] < 0) return gear;
     }
-    return { ...gear, runes, owned: { ...gear.owned, [id]: { ...owned, enchantment: undefined, recipe: action.recipe, recipeRank } } };
+    const invested: Partial<Dust> = {};
+    for (const color of colors) {
+      const prior = owned.recipe === action.recipe ? investedDust(owned,color) : 0;
+      if (prior || cost[color]) invested[color] = prior + (cost[color] ?? 0);
+    }
+    return { ...gear, runes, owned: { ...gear.owned, [id]: { ...owned, invested, enchantment: undefined, recipe: action.recipe, recipeRank } } };
   }
   if (action === 'salvage' && !owned.locked && !equipped) {
     const copies = owned.copies ?? 1;
@@ -449,7 +489,7 @@ export function changeGear(gear: Gear, action: GearAction, id: string): Gear {
     if (copies > 1) inventory[id] = { ...owned, copies: copies - 1 };
     else delete inventory[id];
     return {
-      ...gear, owned: inventory, scraps: gear.scraps + salvageYield(item),
+      ...gear, owned: inventory, ...scrapIncome(gear,salvageYield(item)),
       fragments: item.rarity === 'common' ? gear.fragments : addFragments(gear.fragments, { [item.rarity]: gearBalance.salvageFragments }),
     };
   }

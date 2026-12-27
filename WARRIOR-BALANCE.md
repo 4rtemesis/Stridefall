@@ -1,6 +1,6 @@
 # Stridefall Warrior balance report
 
-> Historical version 17 results. See [Echo balance](ECHO-BALANCE.md) for version 18 rewards, Legacy milestones and updated timings.
+> Historical playtest. See the [damage affinity and recruitment playtest](PROGRESSION-REPORT.md#damage-affinities-and-dungeon-gated-recruitment-save-version-26) for current rules and campaign timings.
 
 ## What the playtests found
 

@@ -13,7 +13,7 @@ if (!Number.isSafeInteger(weaponRank) || weaponRank < 0) throw new Error('Expect
 const later = {
   dungeon: 5, floor: 3, level: 48, weapon: weaponRank, points: 10, invested: {},
   rotation: ['rageSurge', 'execute', 'rupture', 'enrage', 'keenEdge'],
-  familiars: { rat: { level: 25, enhancements: [10, 20] }, wisp: { level: 12, enhancements: [10] },
+  familiars: { rat: { level: 25, enhancements: [5, 10, 25] }, wisp: { level: 12, enhancements: [10] },
     skeleton: { level: 10, enhancements: [10] }, treant: { level: 1, enhancements: [] } },
 };
 const specialize = process.argv.includes('--specialize');

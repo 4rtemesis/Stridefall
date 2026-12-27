@@ -1,5 +1,7 @@
 # Echo, Rebirth and Legacy balance · version 18
 
+Version 24 restores the sixth-root formula and reference budget documented here. For current clear times and purchases, see the [Version 24 progression report](PROGRESSION-REPORT.md). The timings below describe Version 18.
+
 **The first reset now lands in Dungeon 2.** Three active seeds reached 100 potential Echoes on floor 7 in 64–86 minutes. Clearing Dungeon 2 before banking gave 2.50–2.57× permanent damage. Waiting until the end of Dungeon 3 gave 5.77–5.79× but delayed the first reset to 178–318 minutes. No first reset in this comparison unlocked Legacy 1.
 
 ## Rules and verification
@@ -41,10 +43,10 @@ Only banked Echoes qualify. They remain in the bank. The last column is the firs
 | Legacy | Bank required | Available or planned | Clear |
 |---:|---:|---|---:|
 | 0 | 0 | Warrior and four armor slots | Start |
-| 1 | 1,000 | First ring | 4 |
-| 2 | 10,000 | Enchanting, disenchanting and Stride Shards. Wizard planned | 6 |
+| 1 | 1,000 | First ring and Familiar Expeditions | 4 |
+| 2 | 10,000 | Wizard planned | 6 |
 | 3 | 100,000 | Second ring | 8 |
-| 4 | 1,000,000 | Expeditions. Rogue planned | 10 |
+| 4 | 1,000,000 | Enchanting, disenchanting and Stride Shards. Rogue planned | 10 |
 | 5 | 100,000,000 | Stronghold Defence planned | 14 |
 | 6 | 10¹⁰ | Trinket slot planned | 18 |
 | 7 | 10¹² | Trials planned | 22 |

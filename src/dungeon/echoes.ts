@@ -9,17 +9,17 @@ export const referenceEssence = dungeons.slice(0, 2)
 export function echoesFor(earned: bigint) {
   if (earned <= 0n) return 0;
   // Only accept an estimate after checking both bounds exactly.
-  const n = earned * BigInt(prestigeBalance.referenceReward) ** 5n / referenceEssence;
+  const n = earned * BigInt(prestigeBalance.referenceReward) ** 6n / referenceEssence;
   if (!n) return 0;
-  const estimate = Number(n) ** (1 / 5);
+  const estimate = Number(n) ** (1 / 6);
   if (estimate < Number.MAX_SAFE_INTEGER) {
     const root = BigInt(Math.floor(estimate));
-    if (root ** 5n <= n && (root + 1n) ** 5n > n) return Number(root);
+    if (root ** 6n <= n && (root + 1n) ** 6n > n) return Number(root);
   }
   // Integer Newton iteration from an upper bound.
-  let root = 1n << BigInt(Math.ceil(n.toString(2).length / 5));
+  let root = 1n << BigInt(Math.ceil(n.toString(2).length / 6));
   for (;;) {
-    const next = (4n * root + n / root ** 4n) / 5n;
+    const next = (5n * root + n / root ** 5n) / 6n;
     if (next >= root) return exactEchoes(root);
     root = next;
   }

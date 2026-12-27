@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
+import { Animated, Image, Pressable, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
 import {
-  attributeIds,
   equippedBonuses,
-  itemStats,
+  ownedItemStats,
   rareSet,
   slotNames,
+  title,
+  type Rarity,
   type Attribute,
   type Gear,
   type Item,
@@ -13,7 +14,6 @@ import {
   type SetId,
   type Ring,
   type Slot,
-  type Stats,
 } from '../dungeon/equipment';
 import { attributes } from '../dungeon/progression';
 
@@ -49,7 +49,7 @@ export const artwork: Record<Slot, ImageSourcePropType> = {
   ring,
   ring2: ring,
 };
-const ringArt: Record<Ring,ImageSourcePropType> = {
+const ringArt: Record<Ring, ImageSourcePropType> = {
   hunter: require('../../assets/armory/ring-hunter.png'),
   gleaner: require('../../assets/armory/ring-gleaner.png'),
   fortune: require('../../assets/armory/ring-fortune.png'),
@@ -78,6 +78,34 @@ const emblems: Record<SetId, string> = {
   overlord: '♜',
 };
 export const ui = StyleSheet.create({
+  portrait: {
+    width: 52,
+    height: 52,
+    alignSelf: 'center',
+    borderWidth: 2,
+    borderRadius: 10,
+    backgroundColor: '#202633',
+    borderColor: '#4d4650',
+  },
+  availablePoints: { borderColor: '#efbc55', boxShadow: '0 0 6px #efbc5599' },
+  portraitLevel: {
+    position: 'absolute',
+    top: 0,
+    left: 2,
+    color: 'white',
+    backgroundColor: '#252936',
+    fontWeight: 'bold',
+  },
+  levelUp: {
+    position: 'absolute',
+    bottom: 0,
+    textAlign: 'center',
+    alignSelf: 'center',
+    color: '#ffe795',
+    backgroundColor: '#333',
+    fontSize: 11,
+    fontWeight: 'bold',
+  },
   flex: { flex: 1 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   wrap: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
@@ -151,14 +179,6 @@ export const ui = StyleSheet.create({
     fontSize: 11,
     paddingHorizontal: 3,
   },
-  strip: {
-    flexDirection: 'row',
-    paddingVertical: 6,
-    borderRadius: 6,
-    backgroundColor: '#1c2230',
-    borderWidth: 1,
-    borderColor: '#363d4b',
-  },
 });
 
 export function Button({
@@ -196,6 +216,8 @@ export function Button({
       ]}
     >
       <Text
+        adjustsFontSizeToFit
+        numberOfLines={2}
         style={[ui.label, active && ui.gold, primary && ui.dark, danger && ui.down, { textAlign: 'center' }]}
       >
         {label}
@@ -204,52 +226,92 @@ export function Button({
   );
 }
 
-export function StatIcon({ stat, size = 18 }: { stat: Attribute; size?: number }) {
-  return <Image source={icons[stat]} style={{ width: size, height: size, tintColor: ink[stat] }} />;
+export function CharacterPortrait({
+  portrait,
+  level,
+  points,
+}: {
+  portrait?: Portrait;
+  level: number;
+  points: number;
+}) {
+  const [flash] = useState(() => new Animated.Value(0));
+  const previous = useRef(level);
+  useEffect(() => {
+    const gained = level > previous.current;
+    previous.current = level;
+    if (!gained) return;
+    flash.setValue(1);
+    const animation = Animated.timing(flash, { toValue: 0, duration: 1600, useNativeDriver: true });
+    animation.start();
+    return () => {
+      animation.stop();
+      flash.setValue(0);
+    };
+  }, [level, flash]);
+  return (
+    <View style={[ui.portrait, points > 0 && ui.availablePoints]}>
+      <Image source={faces[portrait ?? 'ember']} style={{ width: '100%', height: '100%' }} />
+      <Text style={ui.portraitLevel}>{level}</Text>
+      <Animated.Text style={[ui.levelUp, { opacity: flash }]}>Level Up</Animated.Text>
+    </View>
+  );
 }
 
-function LiveTotal({ stat, value }: { stat: Attribute; value: number }) {
-  const previous = useRef(value);
-  const [direction, setDirection] = useState(0);
-  useEffect(() => {
-    const change = value - previous.current;
-    previous.current = value;
-    if (!change) return;
-    setDirection(change);
-    const timer = setTimeout(() => setDirection(0), 1100);
-    return () => clearTimeout(timer);
-  }, [value]);
+const rarityGlyphs = { common: '●', uncommon: '▲', rare: '◆', epic: '✦' };
+export function GearChoice({
+  kind,
+  selected,
+  onPress,
+  disabled,
+  tall,
+  hint,
+}: {
+  kind: Slot | Rarity;
+  selected: boolean;
+  onPress: () => void;
+  disabled?: boolean;
+  tall?: boolean;
+  hint?: string;
+}) {
+  const slot = kind in artwork ? (kind as Slot) : undefined;
+  const rarity = kind as Rarity;
+  const label = hint ?? (slot ? slotNames[slot] : title(kind));
   return (
-    <View
-      accessible
-      accessibilityLabel={attributes[stat].name + ' ' + value}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected, disabled }}
+      disabled={disabled}
+      onPress={onPress}
       style={[
+        ui.button,
         ui.flex,
-        ui.bonus,
-        { gap: 3, borderRadius: 4, paddingVertical: 4 },
-        direction > 0
-          ? { backgroundColor: '#164232' }
-          : direction < 0
-            ? { backgroundColor: '#57232b' }
-            : null,
+        { minWidth: 0, minHeight: tall ? 54 : 42, paddingHorizontal: 0 },
+        selected && ui.chosen,
+        disabled && ui.faded,
       ]}
     >
-      <StatIcon stat={stat} size={14} />
-      <Text maxFontSizeMultiplier={1.15} style={[ui.label, direction > 0 && ui.up, direction < 0 && ui.down]}>
-        {value}
-      </Text>
-    </View>
+      {slot ? (
+        <Image
+          source={artwork[slot]}
+          resizeMode="contain"
+          style={{ width: tall ? 32 : 23, height: tall ? 32 : 23 }}
+        />
+      ) : (
+        <Text style={{ color: frames[rarity], fontSize: tall ? 24 : 18 }}>{rarityGlyphs[rarity]}</Text>
+      )}
+      {(slot === 'ring' || slot === 'ring2') && !tall && (
+        <Text style={{ position: 'absolute', right: 1, bottom: 0, color: 'white', fontSize: 10 }}>
+          {slot === 'ring' ? 1 : 2}
+        </Text>
+      )}
+    </Pressable>
   );
 }
 
-export function LiveStats({ values }: { values: Stats }) {
-  return (
-    <View style={ui.strip}>
-      {attributeIds.map((stat) => (
-        <LiveTotal key={stat} stat={stat} value={values[stat]} />
-      ))}
-    </View>
-  );
+export function StatIcon({ stat, size = 18 }: { stat: Attribute; size?: number }) {
+  return <Image source={icons[stat]} style={{ width: size, height: size, tintColor: ink[stat] }} />;
 }
 
 export function EquipmentTile({
@@ -259,6 +321,8 @@ export function EquipmentTile({
   worn,
   selected,
   onPress,
+  onLongPress,
+  selecting,
 }: {
   gear: Gear;
   item: Item;
@@ -266,9 +330,12 @@ export function EquipmentTile({
   worn?: boolean;
   selected?: boolean;
   onPress?: () => void;
+  onLongPress?: () => void;
+  selecting?: boolean;
 }) {
   const owned = gear.owned[item.id];
-  const stats = itemStats(item, owned.rank, owned.variation).filter(([, n]) => n !== 0);
+  const stack = !worn && (owned.copies ?? 1) > 1;
+  const stats = ownedItemStats(item, owned).filter(([, n]) => n !== 0);
   const rare = rareSet(item);
   const set = item.set ?? rare;
   const bonuses = worn ? equippedBonuses(gear) : undefined;
@@ -284,7 +351,7 @@ export function EquipmentTile({
       disabled={!onPress}
       accessibilityRole={onPress ? 'button' : 'image'}
       accessibilityLabel={[
-        (onPress ? 'Inspect ' : '') + item.name,
+        (selecting ? 'Select for salvage: ' : onPress ? 'Inspect ' : '') + item.name,
         item.rarity,
         slotNames[item.slot],
         info,
@@ -294,6 +361,7 @@ export function EquipmentTile({
         .filter(Boolean)
         .join(', ')}
       accessibilityState={{ selected }}
+      onLongPress={onLongPress}
       onPress={onPress}
       style={({ pressed }) => [
         ui.tile,
@@ -302,16 +370,20 @@ export function EquipmentTile({
       ]}
     >
       <View style={{ flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' }}>
-        <Image source={item.ring ? ringArt[item.ring] : artwork[item.slot]} resizeMode="contain" style={{ width: '84%', height: '92%' }} />
+        <Image
+          source={item.ring ? ringArt[item.ring] : artwork[item.slot]}
+          resizeMode="contain"
+          style={{ width: '84%', height: '92%' }}
+        />
         {set && (
           <Text allowFontScaling={false} style={[ui.tag, { left: 0 }]}>
             {emblems[set]}
           </Text>
         )}
-        {(owned.locked || owned.isNew || (owned.copies ?? 1) > 1) && (
+        {(owned.locked || owned.isNew || stack) && (
           <Text allowFontScaling={false} style={[ui.tag, ui.right]}>
             {owned.locked ? '★' : owned.isNew ? '•' : ''}
-            {(owned.copies ?? 1) > 1 ? '×' + owned.copies : ''}
+            {stack ? '×' + owned.copies : ''}
           </Text>
         )}
         {worn && set && (

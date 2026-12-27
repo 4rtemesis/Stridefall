@@ -11,7 +11,7 @@ export type WispBuffs = Partial<Record<'attributes' | 'fury', number>>;
 export const wispBalance = {
   minSpawn: 150_000, maxSpawn: 210_000, catchMs: 8000,
   attributeBonus: 5, attributeDuration: 300_000,
-  furyMultiplier: 4, furyDuration: 15_000,
+  furyMultiplier: 50, furyDuration: 15_000,
   essenceSeconds: 300, xpPercent: 10, maxAether: 3, respecCost: 10,
 };
 

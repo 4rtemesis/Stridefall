@@ -1,3 +1,4 @@
+import { enchantingLevel } from './equipment.ts';
 import { accessLevel } from './balance.ts';
 import type { Progress } from './progression.ts';
 export const talents = {
@@ -22,6 +23,6 @@ export const talentPoints = (p: Progress) =>
 export function canLearn(p: Progress, id: Talent) {
   if (!talents[id] || talentPoints(p) <= 0 || (p.talents?.[id] ?? 0) >= talents[id][1]) return false;
   if (id === 'overflow') return p.talents?.impact === 3;
-  if (id === 'rhythm') return p.talents?.beacon === 2 && accessLevel(p.gear) >= 2;
+  if (id === 'rhythm') return p.talents?.beacon === 2 && accessLevel(p.gear) >= enchantingLevel;
   return true;
 }

@@ -1,3 +1,4 @@
+import { affinityPercent, regionAffinity } from '../src/dungeon/affinities.ts';
 // Intermittent play. Use the actual shop, damage, encounter, wisp and offline code.
 import { familiarMetrics } from './familiar-metrics.mjs';
 import { away, claim, dispatch, refresh, successChance } from '../src/dungeon/expeditions.ts';
@@ -51,6 +52,10 @@ function manageLegacy() {
   }
 }
 function shop() {
+  const profile = regionAffinity(currentEncounter(p).dungeon.id);
+  const blades = familiars.filter(f => p.familiars[f.id]?.blade);
+  const bestBlade = blades.sort((a,b)=>affinityPercent(profile,b.damageType)-affinityPercent(profile,a.damageType))[0];
+  if (bestBlade && p.equippedBlade !== bestBlade.id) p=buyUpgrade(p,{familiar:bestBlade.id,equipBlade:true});
   while (pendingPoints(p) && stats.some(stat => p.attributes[stat] < 50)) {
     p = allocatePoint(p,stats[allocation++ % stats.length]);
   }
@@ -66,7 +71,7 @@ function shop() {
   if (!firstAffordable && p.essence >= dragonCost) {
     firstAffordable=stamp(); console.log('Dragon affordable',firstAffordable);
   }
-  if (args.dragonFirst && !firstDragon && p.essence >= dragonCost) {
+  if (args.dragonFirst && !firstDragon && p.dungeonIndex >= 7 && p.essence >= dragonCost) {
     const bought = buyUpgrade(p,{familiar:'dragon',quantity:1});
     metrics.purchase('dragon',p,bought,now);
     p=bought;
@@ -77,6 +82,7 @@ function shop() {
   const limit = upgradeCost(p) / budgetDivisor;
   for (const f of [...familiars].reverse()) {
     const state = p.familiars[f.id];
+    if (!state?.level && f.index > p.dungeonIndex) continue;
     const budget = p.essence < limit ? p.essence : limit;
     const offer = familiarOffer(f,state?.level ?? 0,'max',budget,p.expeditions?.roster[f.id]?.rank);
     if (offer.count) {
@@ -120,11 +126,14 @@ function hit(action) {
 }
 const milestones = args.milestones?.split(',').map(Number);
 let highestClear = 0, firstUnlock;
+const arrivals = {1:0};
+function arrival(dungeon,time) { arrivals[dungeon] ??= +(time/60000).toFixed(2); }
 function check() {
   if (p.prestigeUnlocked && firstUnlock === undefined) {
     firstUnlock = now;
     console.log('Unlocked',now/60000,stamp(),p.pendingPrestige);
   }
+  if (!p.hp) arrival(p.dungeonIndex+2,now);
   if (p.dungeonsCleared>highestClear) {
     highestClear=p.dungeonsCleared;
     console.log('Cleared',highestClear,stamp(),'level',levelProgress(p.xp).level,'weapon',p.weaponUpgrades);
@@ -147,6 +156,7 @@ function check() {
     p=ascend(p); steps=0; allocation=0; firstGuardian=undefined;
   }
   if (!p.hp) p=beginNextRun(p);
+  arrival(p.dungeonIndex+1,now);
   return false;
 }
 outer: for (let session=0;session<days*sessions;session++) {
@@ -178,7 +188,7 @@ outer: for (let session=0;session<days*sessions;session++) {
   if (check()) break;
   if(session%sessions===sessions-1) console.log(stamp(), 'weapon',p.weaponUpgrades,'echoes',addEchoes(p.prestigeBonus,prestigeReward(p)));
   const offline=simulateOffline(p,now,now+period-duration,random,(kind,time,state)=>{
-    if (kind === 'boss') metrics.milestone('firstClear',state,time);
+    if (kind === 'boss') { metrics.milestone('firstClear',state,time); arrival(state.dungeonIndex+2,time); }
   },metrics.damage);
   p=offline.progress;
   firstGuardian=undefined;
@@ -186,5 +196,5 @@ outer: for (let session=0;session<days*sessions;session++) {
   steps+=Math.floor(walk/sessions);
 }
 console.log('End',stamp(), 'projected Legacy',prestigeLevel(best),'echoes',best);
-console.log('Metrics',JSON.stringify({...metrics.report(p),chargesUsed,
+console.log('Metrics',JSON.stringify({...metrics.report(p),arrivals,chargesUsed,
   ultimatePct:Number(ultimateDamage*1000000n/(p.lifetime.damage||1n))/10000}));

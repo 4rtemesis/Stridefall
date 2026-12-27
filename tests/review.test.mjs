@@ -19,12 +19,12 @@ test('v21 refunds allocation, preserves HP fraction and protects retired gear ex
   };
   p.gear.equipped = { helmet: 'epic/helmet/archon', chestguard: 'rare/chestguard/damage-critical' };
   const next = reload(p);
-  assert.equal(next.hp, 1785n);
+  assert.equal(next.hp, 5120n);
   assert.equal(next.essence, 987n);
   assert.equal(next.rage, 115);
   assert.equal(pendingPoints(next), available);
   assert.equal(next.gear.equipped.helmet, undefined);
-  assert.deepEqual(next.gear.owned['epic/helmet/archon'], { rank: 2, copies: 3, recipe: 'harmony', locked: true });
+  assert.deepEqual(next.gear.owned['epic/helmet/archon'], { rank: 2, copies: 3, recipe: 'harmony', locked: true, invested: {crimson:10,azure:10,violet:10,verdant:10,golden:10} });
   const inventory = inventoryItems(next.gear);
   assert.equal(inventory.length, 3);
   assert.deepEqual(salvagePreview(next.gear, inventory).selection, { 'rare/legguards/haste-maxRage': 1 });
@@ -38,17 +38,19 @@ test('v22 Rare set names migrate back to the original pair IDs without losing up
   p.gear.equipped.boots = 'rare/boots/soulbinder';
   const next = reload(p);
   assert.equal(next.gear.equipped.boots, 'rare/boots/autoRage-familiarDamage');
-  assert.deepEqual(next.gear.owned[next.gear.equipped.boots], item);
+  assert.deepEqual(next.gear.owned[next.gear.equipped.boots], {rank:2,locked:true});
+  assert.equal(next.gear.runes.golden,15);
   assert.deepEqual(reload(next), next);
 });
 
 const id = 'common/boots/autoRage';
 function enchanted(recipe, ranks) {
-  let gear = collect(startGear(2), { id, scraps: 0 });
+  let gear = collect(startGear(4), { id, scraps: 0 });
+  gear = changeGear(gear,'equip',id);
   for (const color in gear.runes) gear.runes[color] = 500;
   for (let i = 0; i < ranks; i++)
     gear = changeGear(gear, { recipe, previous: gear.owned[id].recipe }, id);
-  return changeGear(gear, 'equip', id);
+  return gear;
 }
 
 test('ranks charge once each, cap at ten and refund half on disenchant', () => {
@@ -74,12 +76,12 @@ test('Flurry carries over kills, caps at 30 and expires after exactly a second',
   assert.equal(hit(p, 'normal', 4500).damage, tap.damage);
 });
 
-test('Essence Steal gives identical rewards in a passive batch and individual attacks', () => {
-  const p = { ...startCampaign(), gear: enchanted('harvest', 3), weaponUpgrades: 5, hp: 10000n };
-  const offline = simulateOffline(p, 0, 20000, () => 0.99).progress;
+test('Stillness gives identical rewards in a passive batch and individual attacks', () => {
+  const p = { ...startCampaign(), gear: enchanted('stillness', 3), weaponUpgrades: 5, hp: 10000n };
+  const offline = simulateOffline(p, 30000, 50000, () => 0.99).progress;
   let online = p;
-  for (let i=1; i<=10; i++) online = strike(online, hit(online, 'auto', i*2000).damage).progress;
-  assert.equal(offline.runEssence, 368n);
+  for (let i=1; i<=10; i++) online = strike(online, hit(online, 'auto', 30000+i*2000).damage).progress;
+  assert.equal(offline.runEssence, 340n);
   assert.equal(offline.essence, online.essence);
 });
 

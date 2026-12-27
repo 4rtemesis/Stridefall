@@ -1,3 +1,4 @@
+import { scrapIncome } from './equipment.ts';
 import { runEarnings } from './echoes.ts';
 import { accessLevel, scrapReward } from './balance.ts';
 import type { FamiliarId } from './familiars.ts';
@@ -11,10 +12,10 @@ type Attributes = Partial<Record<Trait, number>>;
 export const natural: Record<FamiliarId, [number, number, number, number, number]> = {
   rat: [2, 9, 3, 10, 1],
   wisp: [1, 7, 9, 6, 2],
-  skeleton: [7, 5, 4, 6, 3],
-  treant: [8, 1, 6, 2, 8],
   golem: [10, 2, 5, 1, 7],
-  elemental: [5, 6, 8, 2, 4],
+  treant: [8, 1, 6, 2, 8],
+  skeleton: [7, 5, 4, 6, 3],
+  fae: [5, 6, 8, 2, 4],
   demon: [5, 4, 4, 3, 9],
   dragon: [8, 4, 5, 1, 7],
 };
@@ -292,7 +293,7 @@ export function claim(p: Progress, id: number, now: number, infusionPrice: bigin
       next.gear = { ...g, runes: { ...g.runes, [r.color]: g.runes[r.color] + r.amount } };
       break;
     case 'scraps':
-      next.gear = { ...g, scraps: g.scraps + scrapReward(r.amount) };
+      next.gear = { ...g, ...scrapIncome(g,scrapReward(r.amount)) };
       break;
     case 'aether':
       next.aether += r.amount;

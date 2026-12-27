@@ -31,14 +31,14 @@ test('Echo rewards use total run earnings and slot unlocks survive successive re
   }
 });
 
-test('two ring slots share a unique pool and enchanting opens at Legacy 2', () => {
+test('two ring slots share a unique pool and enchanting opens at Legacy 4', () => {
   for(let level=0;level<=4;level++) {
     let gear={...startGear(level),highestDungeon:20,scraps:1000};
     gear.runes.crimson=40;
     const armor=items[0];
-    gear=collect(gear,{id:armor.id,scraps:0});
+    gear=changeGear(collect(gear,{id:armor.id,scraps:0}),'equip',armor.id);
     assert.equal(slots.filter(s=>slotRequirement(s)<=level).length,4+Number(level>=1)+Number(level>=3));
-    assert.equal(changeGear(gear,{recipe:'berserking'},armor.id).owned[armor.id].recipe,level>=2?'berserking':undefined);
+    assert.equal(changeGear(gear,{recipe:'flurry'},armor.id).owned[armor.id].recipe,level>=4?'flurry':undefined);
     const ring=craft(gear,{slot:'ring',rarity:'common'},()=>0);
     if(!level){assert.equal(ring.gear,gear);continue;}
     gear=changeGear(ring.gear,'equip',ring.id);
@@ -90,18 +90,18 @@ test('all six specializations respond to manual investment at both thresholds', 
   assert.equal(hit(finisher, 'normal').damage * 2n, hit(finisher, 'auto').damage * 5n);
   const prec = fighter('critical', 25, { rage: 0 });
   assert.equal(hit(prec, 'normal', true).damage, 10752n);
-  assert.equal(hit(fighter('critical', 50, { rage: 0 }), 'normal', true).progress.rage, 3.5);
+  assert.equal(hit(fighter('critical', 50, { rage: 0 }), 'normal', true).progress.rage, 4);
   assert.equal(hit(fighter('haste', 25, { rage: 0 }), 'auto').progress.rage, 2);
   assert.equal(hit(fighter('haste', 50, { encounterId: '10' }), 'auto').damage, 2048n);
   assert.equal(abilityCost(fighter('autoRage', 25), 'crush'), 18);
   assert.equal(hit(fighter('autoRage', 50), 'crush').progress.rage, 85.6);
-  assert.equal(hit(fighter('abilityPower',25),'crush').damage,23040n);
+  assert.equal(hit(fighter('abilityPower',25),'crush').damage,35840n);
 
   const pets = { familiarHits: { rat: 4 } };
   assert.ok(hit(fighter('familiarDamage', 25, { encounterId: '10' }), pets).damage > hit(fighter('familiarDamage', 25), pets).damage);
   assert.ok(hit(fighter('familiarDamage', 50), 'normal', true).damage > 2048n);
   assert.equal(hit(fighter('abilityPower', 25), 'enrage').progress.cooldowns.enrage, 28000);
-  assert.equal(hit(fighter('abilityPower', 50), 'crush').damage, 46592n);
+  assert.equal(hit(fighter('abilityPower', 50), 'crush').damage, 79872n);
   const gear = startGear(5);
   const id = 'epic/helmet/assassin';
   const equipped = changeGear(collect(gear, { id, scraps: 0 }), 'equip', id);
@@ -132,9 +132,7 @@ test('unique rings modify the intended attacks and harvesting is independent of 
   assert.equal(normal(useRing(bare,'ring/well'),'auto',0,0).progress.rage,normal(bare,'auto',0,0).progress.rage+3);
   assert.equal(normal(useRing(bare,'ring/comet'),'ultimate',2000).damage,2n*normal(bare,'ultimate',2000).damage);
   assert.ok(normal(useRing(bare,'ring/caller'),{familiarHits:{rat:1}}).damage>normal(bare,{familiarHits:{rat:1}}).damage);
-  const id=items[0].id;
-  const g=collect({...startGear(3),runes:{...startGear().runes,violet:10,golden:15}},{id,scraps:0});
-  const initial={...bare,hp:20n,gear:changeGear(changeGear(g,{recipe:'harvest'},id),'equip',id)};
+  const initial=useRing({...bare,hp:20n},'ring/gleaner');
   let split=initial;
   for(let i=0;i<20;i++) split=strike(split,1n,false,0,()=>0.5).progress;
   assert.equal(split.essence,21n);

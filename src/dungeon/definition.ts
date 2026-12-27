@@ -20,13 +20,13 @@ export type Dungeon = {
 
 const regions = [
   ['forest-path', 'Forest Path', ['Rat', 'Beetle', 'Snake', 'Wolf', 'Bear'], 'Giant Rat'],
-  ['infested-farmland', 'Infested Farmland', ['Crow', 'Wild Dog', 'Oversized Insect'], 'Rabid Boar'],
-  ['overgrown-caverns', 'Overgrown Caverns', ['Bat', 'Spider', 'Centipede'], 'Broodmother'],
-  ['muddy-wetlands', 'Muddy Wetlands', ['Toad', 'Leech', 'Mosquito'], 'Giant Toad'],
-  ['bandit-hideout', 'Bandit Hideout', ['Thief', 'Highwayman', 'Hunting Dog'], 'Bandit Captain'],
-  ['abandoned-mines', 'Abandoned Mines', ['Cave Spider', 'Kobold', 'Tunnel Vermin'], 'Kobold Chieftain'],
-  ['deepwood', 'The Deepwood', ['Wolf', 'Boar', 'Forest Predator'], 'Great Dire Bear'],
-  ['goblin-encampment', 'Goblin Encampment', ['Goblin Scout', 'Goblin Warrior', 'Goblin Alchemist'], 'Goblin Warlord'],
+  ['forgotten-shrine', 'Forgotten Shrine', ['Shrine Shade', 'Fallen Acolyte', 'Cursed Hound'], 'The Oathbreaker'],
+  ['abandoned-mines', 'Abandoned Mines', ['Stone Sentinel', 'Kobold', 'Tunnel Vermin'], 'Granite Colossus'],
+  ['deepwood', 'The Deepwood', ['Wolf', 'Boar', 'Briar Stalker'], 'Great Dire Bear'],
+  ['forgotten-graveyard-5', 'Forgotten Graveyard', ['Skeleton', 'Restless Spirit', 'Ghoul'], 'Skeleton King'],
+  ['arcane-sanctum', 'Arcane Sanctum', ['Rune Sentinel', 'Mirror Moth', 'Wayward Mage'], 'Prism Warden'],
+  ['hollow-keep', 'Hollow Keep', ['Hellbound Soldier', 'Infernal Guard'], 'The Hollow Knight'],
+  ['ember-rift-8', 'Ember Rift', ['Ash Lizard', 'Cinder Bat', 'Magma Giant'], 'Heart of Flame'],
   ['forgotten-graveyard', 'Forgotten Graveyard', ['Skeleton', 'Restless Spirit', 'Ghoul'], 'Gravekeeper'],
   ['fallen-keep', 'Hellfire Keep', ['Hellbound Soldier', 'Infernal Guard'], 'The Hollow Knight'],
   ['saltglass-coast', 'Saltglass Coast', ['Tide Crab', 'Reef Stalker', 'Brine Witch'], 'The Pearl Widow'],
@@ -253,7 +253,10 @@ export function version21Health(dungeon: number, floor: number, wave: number) {
   return base << BigInt(10 * dungeon + floor);
 }
 
-export function encounterHealth(dungeon: number, floor: number, wave: number) {
+export const encounterHealth = version21Health;
+
+// Migration denominator for saves using the softened curve.
+export function version23Health(dungeon: number, floor: number, wave: number) {
   const base = floor === 9 && wave === 9 ? 400n : waveHealth[wave];
   const denominator = 5n ** BigInt(floor);
   return (base * 357n ** BigInt(dungeon) * 9n ** BigInt(floor) + denominator / 2n) / denominator;

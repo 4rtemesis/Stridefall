@@ -10,24 +10,24 @@ import { talentPoints } from '../src/dungeon/talents.ts';
 
 const reload = p => migrateCampaign(JSON.parse(serializeCampaign(p)));
 
-test('fifth root is exact for all campaign budgets, including the final boss', () => {
-  assert.equal(referenceEssence, 74270274n);
+test('sixth root is exact for all campaign budgets, including the final boss', () => {
+  assert.equal(referenceEssence, 500272775n);
   let earned = 0n;
   for (let d = 0; d < 100; d++) {
     for (const floor of campaignDungeon(d).floors) {
       for (const enemy of floor.encounters) earned += enemy.hp;
     }
     const reward = BigInt(echoesFor(earned));
-    const target = earned * 150n ** 5n;
-    assert.ok(reward ** 5n * referenceEssence <= target);
-    assert.ok((reward + 1n) ** 5n * referenceEssence > target);
+    const target = earned * 150n ** 6n;
+    assert.ok(reward ** 6n * referenceEssence <= target);
+    assert.ok((reward + 1n) ** 6n * referenceEssence > target);
   }
   assert.equal(prestigeLevel(echoesFor(earned)), 10);
   assert.equal(prestigeThreshold(11), undefined);
 });
 
 test('Rebirth opens exactly at 100 and spending, saving and rebirthing preserve the correct balances', () => {
-  const required = (referenceEssence * 100n ** 5n + 150n ** 5n - 1n) / 150n ** 5n;
+  const required = (referenceEssence * 100n ** 6n + 150n ** 6n - 1n) / 150n ** 6n;
   const locked = strike({ ...startCampaign(), runEssence: required - 2n, essence: 10000n }, 1n).progress;
   assert.equal(locked.pendingPrestige, 99);
   assert.equal(ascend(locked), locked);
@@ -104,7 +104,7 @@ test('offline strikes and Essence wisps can open Rebirth without banking rewards
 
 test('a single bank can unlock all implemented features, while potential alone grants nothing', () => {
   const p = startCampaign();
-  const ready = {...p,...runEarnings(p,referenceEssence * 10000n ** 5n)};
+  const ready = {...p,...runEarnings(p,referenceEssence * 10000n ** 6n)};
   assert.equal(talentPoints(ready),0);
   assert.equal(slotUnlocked(ready.gear,'ring'),false);
   const banked = ascend(ready);
@@ -114,4 +114,23 @@ test('a single bank can unlock all implemented features, while potential alone g
   assert.equal(slotUnlocked(banked.gear,'ring2'),true);
   assert.equal(talentPoints(banked),4);
   assert.equal(talentPoints(ascend({...banked,...runEarnings(banked,referenceEssence)})),4);
+});
+
+test('v23 saves rescale remaining HP once and recalculate only unbanked Echoes', () => {
+  const bank = 10n ** 60n + 1n;
+  const saved = {
+    ...startCampaign(), balanceVersion: 23, dungeonIndex: 1, hp: 1785n,
+    weaponUpgrades: 8, essence: 104n, runEssence: referenceEssence,
+    prestigeBonus: bank, pendingPrestige: 219, prestigeUnlocked: true,
+  };
+  const next = reload(saved);
+  assert.equal(next.hp, 5120n);
+  assert.equal(next.weaponUpgrades, 8);
+  assert.equal(next.essence, 104n);
+  assert.equal(next.runEssence, referenceEssence);
+  assert.equal(next.pendingPrestige, 150);
+  assert.equal(next.prestigeBonus, bank);
+  assert.deepEqual(reload(next), next);
+  assert.equal(reload({...saved, hp: 0n}).hp, 0n);
+  assert.equal(reload({...saved, hp: 3570n}).hp, 10240n);
 });

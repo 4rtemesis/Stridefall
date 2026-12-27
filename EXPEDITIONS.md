@@ -7,10 +7,10 @@ Rebirth unlocks permanently at 100 potential Echoes. Each banked Echo adds 1% da
 | Legacy | Banked Echoes | Unlock |
 |---|---:|---|
 | 0 | 0 | Warrior and four armor slots |
-| 1 | 1,000 | First ring |
-| 2 | 10,000 | Enchanting, disenchanting, rune matching and Stride Shards |
+| 1 | 1,000 | First ring and Familiar Expeditions |
+| 2 | 10,000 | Additional talent point |
 | 3 | 100,000 | Second ring |
-| 4 | 1,000,000 | Familiar Expeditions |
+| 4 | 1,000,000 | Enchanting, disenchanting, rune matching and Stride Shards |
 | 5–10 | See balance report | One more talent point per level. Further gameplay features are planned. |
 
 The inventory has one ring filter for both slots. The Enchant menu handles rune matching, recipes, applying enchantments and removing them. Disenchanting refunds half of each dust cost rounded down. Legacy stat enchantments have no dust refund. Replacing an enchantment directly forfeits the refund.

@@ -117,14 +117,14 @@ test('Blood Frenzy snapshots bleed power once, applies target effects per tick a
     [9, 10],
   );
   const cast = resolveAttack(p, 'bloodFrenzy', 0, 2100, () => assert.fail('unexpected critical roll'));
-  // Each tick includes 1.5x Mastery, empowerment, ring and Guardbreak.
-  assert.equal(cast.damage, 259n * 19n);
-  assert.equal(cast.progress.rage, 57);
+  // Each tick includes 2x Mastery, empowerment, ring and Guardbreak.
+  assert.equal(cast.damage, 346n * 19n);
+  assert.equal(cast.progress.rage, 76);
   assert.equal(cast.progress.bleeds.length, 0);
   const result = strike({ ...cast.progress, hp: 37n }, cast.damage);
   assert.equal(result.damageDealt, 37n);
   assert.equal(result.progress.essence, 37n);
-  assert.equal(result.progress.rage, 57);
+  assert.equal(result.progress.rage, 76);
   assert.equal(hit(result.progress, 'bleed', 5000), null);
 });
 
@@ -132,9 +132,9 @@ test('Rage Surge restores five capacity-based ticks including fractional generat
   for (const [cap, mastery, total] of [
     [100, 0, 50],
 
-    [150, 10, 112.5],
-    [225, 25, 253.125],
-    [350, 50, 612.5],
+    [150, 10, 150],
+    [225, 25, 393.75],
+    [350, 50, 1050],
   ]) {
     const p = warrior({ abilityPower: mastery });
     assert.equal(combatRageCapacity(p),cap);
@@ -150,16 +150,16 @@ test('Rage Surge restores five capacity-based ticks including fractional generat
   const p = hit({ ...warrior(), rage: 0, wisps: { attributes: 1500 } }, 'rageSurge').progress;
   assert.equal(combatRageCapacity(p, 1000), 125);
   const first = hit(p, 'rageTick', 1000).progress;
-  assert.equal(first.rage, 15.625);
-  assert.equal(hit(first, 'rageTick', 2000).progress.rage, 28.125);
+  assert.equal(first.rage, 18.75);
+  assert.equal(hit(first, 'rageTick', 2000).progress.rage, 33.75);
 });
 
 test('Enrage scales the bonus on weapon sources and Terminate consumes fractional or full rage', () => {
   for (const [abilityPower, multiplier] of [
     [0, 2],
-    [10, 2.5],
-    [25, 3.25],
-    [50, 4.5],
+    [10, 3],
+    [25, 4.5],
+    [50, 7],
   ]) {
     const p = hit({ ...warrior({ abilityPower }), weaponUpgrades: 4 }, 'enrage').progress;
     for (const attack of ['normal', 'auto', 'ultimate', 'rupture']) {
@@ -168,7 +168,7 @@ test('Enrage scales the bonus on weapon sources and Terminate consumes fractiona
         (attack === 'ultimate'
           ? 10000
           : attack === 'rupture'
-            ? 4 * (1 + abilityPower / 20) * (abilityPower === 50 ? 1.3 : 1)
+            ? 4 * (1 + abilityPower / 10) * (abilityPower === 50 ? 1.3 : 1)
             : 1);
       assert.equal(Number(hit(p, attack, 10000).damage), Math.round(base));
       assert.equal(Number(hit(p, attack, 9999).damage), Math.round(base * multiplier));
@@ -194,13 +194,13 @@ test('Keen Edge guarantees Exploit once and Guardbreak scales familiar damage wi
     abilitySlots: ['keenEdge', 'exploit', 'sunder'],
   };
   const keen = hit(p, 'keenEdge').progress;
-  assert.equal(criticalChance(keen, 1), 110);
+  assert.equal(criticalChance(keen, 1), 135);
   const primed = resolveAttack(keen, 'auto', 0, 2, () => 0.999).progress;
   assert.equal(abilityReady(primed, 'exploit', 2), true);
   assert.equal(resolveAttack(primed, 'exploit', 0, 3, () => 0.999).progress.exploitReady, false);
   let target = { ...p, familiars: { rat: { level: 1, enhancements: [] } } };
   for (let i = 0; i < 5; i++) target = hit({ ...target, rage: 100 }, 'sunder', 9000 * i).progress;
-  assert.equal(hit(target, { familiarHits: { rat: 1 } }, 36001).damage, 6n);
+  assert.equal(hit(target, { familiarHits: { rat: 1 } }, 36001).damage, 8n);
   assert.equal(hit(target, { familiarHits: { rat: 1 } }, 51000).damage, 2n);
 });
 
@@ -243,7 +243,7 @@ test('v16 references, cooldowns, resources and partial health migrate exactly on
   const enemy = currentEncounter(old).enemy;
   old.hp = enemy.version16Hp / 2n;
   const p = reload(old);
-  assert.equal(p.balanceVersion, 23);
+  assert.equal(p.balanceVersion, 26);
   assert.equal(p.hp, roundHealth(old.hp, enemy.hp, enemy.version16Hp));
   assert.deepEqual(p.abilitySlots, ['exploit', 'enrage', null, 'execute', 'crush']);
   assert.deepEqual(p.autoCastBySlot, { 0: 'fullRage' });
@@ -277,15 +277,15 @@ test('all 10,000 encounters through dungeon 100 use the same HP and reward budge
     for (const [f, floor] of dungeon.floors.entries()) {
       const hp = floor.encounters.map((e) => e.hp);
       const expected = [10, 11, 12, 13, 15, 18, 23, 31, 44, f === 9 ? 400 : 200].map(
-        (n) => (BigInt(n) * 357n ** BigInt(d) * 18n ** BigInt(f) + 10n ** BigInt(f) / 2n) / 10n ** BigInt(f),
+        (n) => BigInt(n) * 1024n ** BigInt(d) * 2n ** BigInt(f),
       );
       assert.deepEqual(hp, expected);
       total += hp.reduce((a, b) => a + b);
     }
-    assert.ok(total > 200000n * 357n ** BigInt(d));
+    assert.ok(total > 200000n * 1024n ** BigInt(d));
   }
   const hp = campaignDungeon(99).floors[9].encounters[9].hp;
-  assert.match(formatValue(hp), /e257$/);
+  assert.match(formatValue(hp), /e303$/);
   const p = { ...warrior(), dungeonIndex: 99, hp, weaponUpgrades: 770, prestigeUnlocked: true };
   const move = hit(p, 'ultimate');
   assert.ok(move.damage > 0n && move.damage < hp);
@@ -295,8 +295,8 @@ test('all 10,000 encounters through dungeon 100 use the same HP and reward budge
   const reborn = ascend(result.progress);
   assert.ok(reborn.prestigeBonus > BigInt(Number.MAX_SAFE_INTEGER));
   assert.deepEqual(reload(reborn), reborn);
-  const base = 74270274n;
+  const base = 500272775n;
   const big = 10n ** 95n;
-  assert.equal(echoesFor(base * big ** 5n), 150n * big);
-  assert.equal(echoesFor(base * big ** 5n - 1n), 150n * big - 1n);
+  assert.equal(echoesFor(base * big ** 6n), 150n * big);
+  assert.equal(echoesFor(base * big ** 6n - 1n), 150n * big - 1n);
 });

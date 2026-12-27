@@ -5,7 +5,7 @@ import {
   equippedBonuses,
   gearBalance,
   itemById,
-  itemStats,
+  ownedItemStats,
   rareBonus,
   rareSet,
   rings,
@@ -16,27 +16,13 @@ import {
   type Item,
   type Slot,
 } from '../dungeon/equipment';
-import { attributes, previewEquipment, type Progress } from '../dungeon/progression';
-import { recipes } from '../dungeon/runes';
-import { Button, EquipmentTile, frames, StatIcon, ui } from './ArmoryKit';
+import { attributes, type previewEquipment, type Progress } from '../dungeon/progression';
+import { recipes, rankedEffect } from '../dungeon/runes';
+import { Button, frames, StatIcon, ui } from './ArmoryKit';
 
-export function GearInspection({
-  p,
-  clock,
-  item,
-  target,
-  worn,
-  choose,
-}: {
-  p: Progress;
-  clock: number;
-  item: Item;
-  target: Slot;
-  worn: boolean;
-  choose: (slot: Slot) => void;
-}) {
+function ItemColumn({ item, p, label, worn }: { item: Item; p: Progress; label: string; worn: boolean }) {
   const gear = p.gear;
-  const { rank, variation, copies = 1, recipe, recipeRank, enchantment } = gear.owned[item.id];
+  const { rank, copies = 1, recipe, recipeRank, enchantment } = gear.owned[item.id];
   const bonuses = equippedBonuses(gear);
   const rare = rareSet(item);
   const set = item.set ?? rare;
@@ -46,39 +32,27 @@ export function GearInspection({
       ? Math.min(2, bonuses.rareCounts.get(rare) ?? 0)
       : 0;
   const pair = item.set ? [[sets[item.set][2], gearBalance.budgets.set] as const] : rareBonus(item);
-  const change =
-    !worn && !item.retired && slotUnlocked(gear, target) ? previewEquipment(p, item, target, clock) : null;
-  const old = itemById.get(gear.equipped[target] ?? '');
-  const triggers =
-    change?.changes.flatMap((group) => group.triggers.map((trigger) => ({ group, ...trigger }))) ?? [];
   return (
-    <View style={{ gap: 9 }}>
-      <View style={ui.row}>
-        <EquipmentTile size={78} gear={gear} item={item} worn={worn} />
-        <View style={ui.flex}>
-          <Text style={[ui.heading, { color: frames[item.rarity] }]}>
-            {item.name}
-            {rank ? ' +' + rank : ''}
-            {copies > 1 ? ' ×' + copies : ''}
-          </Text>
-          <Text style={ui.muted}>
-            {title(item.rarity)} · {slotNames[target]}
-            {worn ? ' · Equipped' : ''}
-          </Text>
-          <View style={ui.wrap}>
-            {itemStats(item, rank, variation)
-              .filter(([, n]) => n)
-              .map(([key, n]) => (
-                <View key={key} style={ui.row}>
-                  <StatIcon stat={key} size={14} />
-                  <Text style={ui.label}>
-                    {attributes[key].name} +{n}
-                  </Text>
-                </View>
-              ))}
+    <View style={{ minWidth: 0, gap: 3 }}>
+      <Text style={ui.muted}>{label}</Text>
+      <Text style={[ui.label, { color: frames[item.rarity] }]}>
+        {item.name}
+        {rank ? ' +' + rank : ''}
+        {!worn && copies > 1 ? ' ×' + copies : ''}
+      </Text>
+      <Text style={ui.muted}>
+        {title(item.rarity)} · {slotNames[item.slot]}
+      </Text>
+      {ownedItemStats(item, gear.owned[item.id])
+        .filter(([, n]) => n)
+        .map(([stat, n]) => (
+          <View key={stat} style={ui.row}>
+            <StatIcon stat={stat} size={14} />
+            <Text style={ui.label}>
+              {attributes[stat].name} +{n}
+            </Text>
           </View>
-        </View>
-      </View>
+        ))}
       {item.ring && <Text style={ui.label}>{rings[item.ring].description}</Text>}
       {set && (
         <View style={ui.panel}>
@@ -96,7 +70,7 @@ export function GearInspection({
       )}
       {recipe ? (
         <Text style={ui.muted}>
-          {recipes[recipe].name} · Rank {recipeRank ?? 1} · {recipes[recipe].description}
+          {recipes[recipe].name} · Rank {recipeRank ?? 1} · {rankedEffect(recipe, recipeRank ?? 1)}
         </Text>
       ) : enchantment ? (
         <Text style={ui.muted}>
@@ -105,6 +79,63 @@ export function GearInspection({
       ) : accessLevel(gear) >= enchantingLevel && !item.retired ? (
         <Text style={ui.muted}>Unenchanted</Text>
       ) : null}
+    </View>
+  );
+}
+
+export function GearInspection({
+  p,
+  change,
+  item,
+  target,
+  worn,
+  choose,
+}: {
+  p: Progress;
+  change?: ReturnType<typeof previewEquipment>;
+  item: Item;
+  target: Slot;
+  worn: boolean;
+  choose: (slot: Slot) => void;
+}) {
+  const gear = p.gear;
+  const old = itemById.get(gear.equipped[target] ?? '');
+  const triggers =
+    change?.changes.flatMap((group) => group.triggers.map((trigger) => ({ group, ...trigger }))) ?? [];
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+        <View style={ui.flex}><ItemColumn item={item} p={p} label={worn ? 'Equipped' : 'Selected'} worn={worn} /></View>
+        {!worn && (
+          <>
+            <View style={{ width: 1, alignSelf: 'stretch', backgroundColor: '#475063' }} />
+            <View style={[ui.flex,{gap:4}]}>{old ? (
+              <ItemColumn item={old} p={p} label="Equipped" worn />
+            ) : (
+              <Text style={ui.muted}>Empty {slotNames[target]} slot</Text>
+            )}
+          {!!change?.deltas.length && (
+            <View style={ui.wrap}><Text style={ui.muted}>If equipped</Text>
+              {change.deltas.map(({ stat, value }) => (
+                <View
+                  key={stat}
+                  accessible
+                  accessibilityLabel={attributes[stat].name + ' ' + (value > 0 ? '+' : '') + value}
+                  style={ui.row}
+                >
+                  <StatIcon stat={stat} size={16} />
+                  <Text style={value > 0 ? ui.up : ui.down}>
+                    {value > 0 ? '+' : ''}
+                    {Number(value.toFixed(1))}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+            </View>
+          </>
+        )}
+      </View>
       {!!change && (
         <>
           {item.ring && slotUnlocked(gear, 'ring2') && (
@@ -120,19 +151,6 @@ export function GearInspection({
               ))}
             </View>
           )}
-          <Text style={ui.label}>Changes if equipped</Text>
-          <Text style={ui.muted}>{old ? 'Replaces ' + old.name : 'Fills an empty slot'}</Text>
-          <View style={ui.wrap}>
-            {change.deltas.map(({ stat, value }) => (
-              <View key={stat} style={ui.row}>
-                <StatIcon stat={stat} size={14} />
-                <Text style={value > 0 ? ui.up : ui.down}>
-                  {attributes[stat].name} {value > 0 ? '+' : ''}
-                  {value}
-                </Text>
-              </View>
-            ))}
-          </View>
           {triggers.map(({ group, effect, threshold, gained }) => {
             return (
               <Text key={group.name + effect} style={gained ? ui.up : ui.down}>
@@ -143,7 +161,7 @@ export function GearInspection({
           {change.effects.map(({ recipe, value }) => (
             <Text key={recipe} style={value > 0 ? ui.up : ui.down}>
               {recipes[recipe].name} {value > 0 ? '+' : ''}
-              {value} rank{Math.abs(value) === 1 ? '' : 's'} · {recipes[recipe].description}
+              {value} rank{Math.abs(value) === 1 ? '' : 's'} · {rankedEffect(recipe, value)}
             </Text>
           ))}
           {change.unique.map(({ ring, gained }) => (

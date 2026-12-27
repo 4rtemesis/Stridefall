@@ -46,8 +46,8 @@ test('equipment, wisp and Enlightenment raise stats without enabling specializat
   p.expeditionBuffs={enlightenment:5000};
   p.wisps={attributes:5000};
   assert.equal(effectiveAttributes(p,0).haste,40);
-  assert.equal(combatAutoRage(p,0),6);
-  assert.equal(combatAutoRage(allocatePoint(p,'haste'),0),7);
+  assert.equal(combatAutoRage(p,0),11);
+  assert.equal(combatAutoRage(allocatePoint(p,'haste'),0),12);
 });
 
 test('crit tiers are mutually exclusive, including overflow beyond 200%',()=>{
@@ -152,7 +152,8 @@ test('v18 refunds only overspent builds, keeps owned upgrades and initializes fr
   assert.equal(migrated.attributes.damage,0);
   assert.equal(pendingPoints(migrated),11);
   assert.equal(effectiveAttributes(migrated).haste,4);
-  assert.deepEqual(migrated.gear.owned,p.gear.owned);
+  assert.deepEqual(migrated.gear.owned[p.gear.equipped.helmet],{rank:2,locked:true,isNew:true});
+  assert.equal(migrated.gear.runes.crimson,p.gear.runes.crimson+20);
   assert.deepEqual(migrated.gear.fragments,emptyFragments());
   migrated.gear.fragments.rare=11;
   assert.deepEqual(reload(migrated),migrated);

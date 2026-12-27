@@ -148,7 +148,7 @@ test('rebirth keeps jobs and training, locks combat purchases, and frees a retur
   const reset = roundtrip(ascend(sent));
   assert.deepEqual(reset.familiars, {});
   assert.equal(dispatch(reset, other.id, ['rat'], end), reset);
-  const unlocked = buyUpgrade({ ...reset, essence: 100n }, { familiar: 'rat', quantity: 1 });
+  const unlocked = buyUpgrade({ ...reset, essence: 110n }, { familiar: 'rat', quantity: 1 });
   assert.equal(dispatch(unlocked, other.id, ['rat'], end - 1), unlocked);
   assert.ok(away(unlocked.expeditions, 'rat', end - 1));
   const again = dispatch(unlocked, other.id, ['rat'], end);
@@ -164,7 +164,7 @@ test('Proficiency leaves unlock, level and enhancement costs unchanged', () => {
   const rat = familiars[0],
     p = fresh();
   p.expeditions.roster.rat = award(undefined, 9999999);
-  assert.equal(familiarOffer(rat, 0, 1, 100n, 20).cost, 100n);
+  assert.equal(familiarOffer(rat, 0, 1, 50n, 20).cost, 50n);
   assert.equal(familiarOffer(rat, 0, 10, 100n, 20).cost, rat.totals[10]);
   const offer = familiarOffer(rat, 1, 10, 99999n, 20);
   assert.equal(familiarOffer(rat, 1, 'max', offer.cost - 1n, 20).count, 8);
@@ -231,7 +231,7 @@ test('run buffs affect the intended attacks, XP and Essence and expire cleanly',
     attributes: { ...p.attributes, haste: 20 },
     expeditionBuffs: { enlightenment: 5000 },
   };
-  assert.equal(combatAutoRage(enlightened, 0), 3.5);
+  assert.equal(combatAutoRage(enlightened, 0), 6);
   assert.equal(combatRageCapacity(enlightened, 0), 125);
   assert.equal(criticalChance(enlightened, 0), 6);
   assert.equal(resolveAttack(enlightened, 'auto', 0, 5000).progress.rage, 100);
@@ -266,11 +266,11 @@ test('legacy slot migration, talent budgets, HP conversion and disenchanting pre
   assert.equal(slotUnlocked(startGear(2), 'ring2'), false);
   assert.equal(talentPoints(saved), 2);
   assert.equal(canLearn(saved, 'overflow'), false);
-  const g = collect(startGear(2), { id: items[0].id, scraps: 0 });
-  g.runes.crimson = 20;
-  const enchanted = changeGear(g, { recipe: 'berserking' }, items[0].id);
+  const g = collect(startGear(4), { id: items[0].id, scraps: 0 });
+  g.runes.crimson = 30;
+  const enchanted = changeGear(changeGear(g,'equip',items[0].id), { recipe: 'flurry' }, items[0].id);
   const removed = changeGear(enchanted, 'disenchant', items[0].id);
-  assert.equal(removed.runes.crimson, 10);
+  assert.equal(removed.runes.crimson, 15);
   assert.equal(changeGear(removed, 'disenchant', items[0].id), removed);
 });
 
@@ -278,7 +278,7 @@ test('claiming expedition Essence updates potential Echoes once', () => {
   const p = job(fresh(), 1, {kind:'essence', amount:100});
   const result = claim(p, 1, 100, 400272775n);
   assert.equal(result.runEssence, 500272775n);
-  assert.equal(result.pendingPrestige, 219);
+  assert.equal(result.pendingPrestige, 150);
   assert.equal(claim(result, 1, 100, 400272775n), result);
 });
 

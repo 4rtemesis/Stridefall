@@ -3,13 +3,13 @@ export const combatBalance = {
   baseAttacksPerSecond: 0.5,
   hastePerLevel: 0.1,
   attributeCap: 50,
-  manualRage: 0.5,
+  manualRage: 1,
   baseAutoRage: 1,
-  autoRagePerLevel: 0.5,
+  autoRagePerLevel: 1,
   baseRageCapacity: 100,
   rageCapacityPerPoint: 5,
   familiarDamagePercentPerPoint: 10,
-  abilityPowerPercentPerPoint: 5,
+  abilityPowerPercentPerPoint: 10,
   criticalMultiplier: 10,
   baseCriticalChance: 1,
   keenEdgeCritBonus: 10,
@@ -19,22 +19,22 @@ export const combatBalance = {
 export const stepsPerCharge = 1000;
 
 export const weaponBalance = {
-  infusionGrowth: { numerator: 53n, denominator: 20n },
+  openingCosts: [200n, 1000n, 5000n],
+  infusionGrowth: { numerator: 11n, denominator: 4n },
 };
 
 export const familiarEconomy = {
   base: {
-    rat:       { unlockCost: 100n,                baseDps: 1 },
-    wisp:      { unlockCost: 3_500n,              baseDps: 12 },
-    skeleton:  { unlockCost: 150_000n,            baseDps: 180 },
-    treant:    { unlockCost: 5_000_000n,          baseDps: 3_000 },
-    golem:     { unlockCost: 150_000_000n,        baseDps: 60_000 },
-    elemental: { unlockCost: 5_000_000_000n,      baseDps: 1_200_000 },
-    demon:     { unlockCost: 300_000_000_000n,    baseDps: 50_000_000 },
-    dragon:    { unlockCost: 20_000_000_000_000n, baseDps: 2_000_000_000 },
+    rat:       { unlockCost: 50n, baseDps: 1n, bladePerLevel: 20n },
+    wisp:      { unlockCost: 40_000n, baseDps: 100n, bladePerLevel: 1_300n },
+    golem:     { unlockCost: 40_000_000n, baseDps: 60_000n, bladePerLevel: 167_000n },
+    treant:    { unlockCost: 40_000_000_000n, baseDps: 26_000_000n, bladePerLevel: 21_000_000n },
+    skeleton:  { unlockCost: 40_000_000_000_000n, baseDps: 12_000_000_000n, bladePerLevel: 2_700_000_000n },
+    fae:       { unlockCost: 40_000_000_000_000_000n, baseDps: 5_000_000_000_000n, bladePerLevel: 350_000_000_000n },
+    demon:     { unlockCost: 40_000_000_000_000_000_000n, baseDps: 2_000_000_000_000_000n, bladePerLevel: 45_000_000_000_000n },
+    dragon:    { unlockCost: 40_000_000_000_000_000_000_000n, baseDps: 1_000_000_000_000_000_000n, bladePerLevel: 2_900_000_000_000_000n },
   },
   bladeLevel: 100,
-  bladePercentPerLevel: 0.15,
   lateLevelCostGrowth: { numerator: 11n, denominator: 10n },
   levelCostGrowth: { numerator: 23n, denominator: 20n },
 };
@@ -111,11 +111,12 @@ export function roundShopCost(cost: bigint) {
 }
 
 // Round the charged amount to the same hundredth of a unit shown in Infusion.
-export function roundInfusionCost(cost: bigint) {
-  if (cost < 1000n) return cost;
+export function roundInfusionCost(numerator: bigint, denominator = 1n) {
+  const cost = numerator / denominator;
+  if (cost < 1000n) return roundRatio(numerator, denominator);
   const tier = Math.floor((cost.toString().length - 1) / 3);
   const quantum = 1000n ** BigInt(tier) / 100n;
-  return roundRatio(cost, quantum) * quantum;
+  return roundRatio(numerator, denominator * quantum) * quantum;
 }
 
 // Apply to each payout, never to balances or crafting costs.

@@ -1,11 +1,12 @@
+import { affinityPercent, regionAffinity } from '../src/dungeon/affinities.ts';
 import { familiarMetrics } from './familiar-metrics.mjs';
 import { rollWisp, wispDelay } from '../src/dungeon/wisps.ts';
-﻿import { weaponBalance, familiarEconomy, permanentPower } from '../src/dungeon/balance.ts';
+﻿import { weaponBalance, familiarEconomy } from '../src/dungeon/balance.ts';
 import { readFileSync } from 'node:fs';
-import { advanceFamiliarAttacks, familiars, familiarStats, familiarOffer } from '../src/dungeon/familiars.ts';
+import { advanceFamiliarAttacks, familiars, familiarOffer } from '../src/dungeon/familiars.ts';
 import { changeGear, itemById } from '../src/dungeon/equipment.ts';
 import { simulateOffline } from '../src/dungeon/offline.ts';
-import { abilities, autoCastSlots, abilityReady, allocatePoint, ascend, attackDamage, beginNextRun, buyUpgrade, catchWisp, combatInterval, configureAutoCast, currentEncounter, levelProgress, migrateCampaign, nextAutoCast, pendingPoints, prestigeReward, resolveAttack, startCampaign, strike, upgradeCost } from '../src/dungeon/progression.ts';
+import { abilities, autoCastSlots, abilityReady, allocatePoint, ascend, familiarHitDamage, familiarUnit, beginNextRun, buyUpgrade, catchWisp, combatInterval, configureAutoCast, currentEncounter, levelProgress, migrateCampaign, nextAutoCast, pendingPoints, prestigeReward, resolveAttack, startCampaign, strike, upgradeCost } from '../src/dungeon/progression.ts';
 
 const args = Object.fromEntries(process.argv.slice(2).map(s => s.replace(/^--/, '').split('=')));
 if (args.growth) {
@@ -40,6 +41,10 @@ const begin = clock;
 let firstUnlock;
 const enhancements = [];
 function shop() {
+  const profile = regionAffinity(currentEncounter(p).dungeon.id);
+  const blades = familiars.filter(f => p.familiars[f.id]?.blade);
+  const bestBlade = blades.sort((a,b)=>affinityPercent(profile,b.damageType)-affinityPercent(profile,a.damageType))[0];
+  if (bestBlade && p.equippedBlade !== bestBlade.id) p=buyUpgrade(p,{familiar:bestBlade.id,equipBlade:true});
   if (rotation) {
     const level = levelProgress(p.xp).level;
     const bar = [...new Set([...rotation,...Object.keys(abilities)])].filter(id=>abilities[id].level<=level).slice(0,5);
@@ -52,23 +57,29 @@ function shop() {
     p = allocatePoint(p, stat);
   }
   const auto = 1000 / combatInterval(p, clock);
+  const weaponDps = state => {
+    const hit = action => Number(resolveAttack(state,action,0,clock,()=>1)?.damage ?? 0n);
+    return taps * hit('normal') + auto * hit('auto');
+  };
   for (;;) {
     const price = upgradeCost(p);
     let best = 'weapon';
-    let score = Number(attackDamage(p,clock)) * (taps + auto) / Number(price) * (strategy === 'weapon' ? 4 : 1);
+    const before = weaponDps(p);
+    let score = (weaponDps({...p,weaponUpgrades:p.weaponUpgrades+1}) - before) / Number(price) * (strategy === 'weapon' ? 4 : 1);
     for (const f of familiars) {
       const state = p.familiars[f.id];
       const level = state?.level ?? 0;
+      if (!level && f.index > p.dungeonIndex) continue;
       const offer = familiarOffer(f, level, 1, p.essence, p.expeditions?.roster[f.id]?.rank);
-      const dps = familiarStats(f, { level: 1, enhancements: state?.enhancements ?? [] },p.attributes.familiarDamage).dps;
-      const weight = permanentPower(p.prestigeBonus) * (strategy === 'familiars' ? 4 : 1);
+      const dps = Number(familiarHitDamage(p,f,clock)) / Number(familiarUnit) / f.interval;
+      const weight = strategy === 'familiars' ? 4 : 1;
       if (offer.nextCost && weight*dps/Number(offer.nextCost) > score) {
         best = { familiar:f.id, quantity:1 }; score = weight*dps/Number(offer.nextCost);
       }
       if (level >= familiarEconomy.bladeLevel && !state.blade) {
         const blade = {familiar:f.id,blade:true};
         const armed = buyUpgrade({...p,essence:f.bladeCost},blade);
-        const gain = Number(attackDamage(armed,clock)-attackDamage(p,clock)) * (taps+auto) / Number(f.bladeCost);
+        const gain = (weaponDps(armed)-before) / Number(f.bladeCost);
         if (gain > score) { best=blade; score=gain; }
       }
       const e = f.enhancements.find(e => e.level <= level && !state.enhancements.includes(e.level));
@@ -104,11 +115,13 @@ runs: for (const [runIndex, goal] of goals.entries()) {
   }
   recordUnlocks();
   let sources = {}, previousEarned = p.runEssence, previousSpent = p.runEssence-p.essence;
+  let casts = {};
   function credit(source,damage) { sources[source]=(sources[source]??0n)+damage; }
   function hit(action, autocast=false) {
     if (!p.hp || p.dungeonIndex >= goal) return;
     const move = resolveAttack(p,action,Math.floor(steps),clock,random,autocast);
     if (!move) return;
+    if (typeof action === 'string' && action in abilities) casts[action] = (casts[action] ?? 0) + 1;
     steps -= move.spend;
     const result = strike(move.progress,move.damage,false,clock,random);
     credit(typeof action==='object'?'familiars':action,result.damageDealt);
@@ -120,8 +133,9 @@ runs: for (const [runIndex, goal] of goals.entries()) {
     if (!levelTen && levelProgress(p.xp).level >= 10) levelTen={dungeon:p.dungeonIndex+1,floor:floors.length+1,minutes:(clock-runStart)/60000};
     kills.push({kind:result.defeated.kind,seconds:(clock-startEnemy)/1000});
     startEnemy = clock;
-    if (result.loot?.id) {
-      const item = itemById.get(result.loot.id);
+    for (const loot of result.rolls ?? []) {
+      if (!loot.id) continue;
+      const item = itemById.get(loot.id);
       const worn = itemById.get(p.gear.equipped[item.slot]);
       if (!worn || (item.stats.damage ?? 0) > (worn.stats.damage ?? 0)) p = {...p,gear:changeGear(p.gear,'equip',item.id)};
     }
@@ -136,11 +150,11 @@ runs: for (const [runIndex, goal] of goals.entries()) {
         sources.auto=sources.passive-(sources.familiars??0n);
         delete sources.passive;
       }
-      console.log(JSON.stringify({sources, unlocked:unlocks.splice(0), enhancements:enhancements.splice(0),
+      console.log(JSON.stringify({sources, casts, unlocked:unlocks.splice(0), enhancements:enhancements.splice(0),
         elapsed:(clock-begin)/60000, earnedHere:p.runEssence-previousEarned,spentHere:p.runEssence-p.essence-previousSpent,run:p.lifetime.prestiges,dungeon:p.dungeonIndex+1,minutes:+((clock-startDungeon)/60000).toFixed(2),
         essence:p.runEssence,spent:p.runEssence-p.essence,infusions:p.weaponUpgrades,familiars:p.familiars,level:levelProgress(p.xp).level,
         levelTen,wall:floors.reduce((longest,f)=>!longest||f.seconds>longest.seconds?{floor:f.floor,seconds:f.seconds}:longest,null),echoes:prestigeReward(p),legacy:p.gear.prestigeLevel,floors},(_,v)=>typeof v==='bigint'?String(v):v));
-      sources={}; previousEarned=p.runEssence; previousSpent=p.runEssence-p.essence;
+      sources={}; casts={}; previousEarned=p.runEssence; previousSpent=p.runEssence-p.essence;
       startDungeon = clock; floors=[];
   }
   while (p.dungeonIndex < goal) {

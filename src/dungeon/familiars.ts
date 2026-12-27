@@ -1,3 +1,4 @@
+import { familiarTypes } from './affinities.ts';
 import { combatBalance, familiarEconomy, roundShopCost, roundRatio } from './balance.ts';
 
 export const familiarLevelCap = 1000;
@@ -5,25 +6,26 @@ const enhancementLevels = [5, 10, 25, ...Array.from({ length: 10 }, (_, i) => (i
 const namedLevels = [5, 10, 25, 50, 100, 250, 500];
 const recurringEnhancements = {
   rat: ['Swarm Frenzy', 'Plague Teeth', 'Burrow Ambush'],
-  wisp: ['Ghostfire', 'Spectral Pulse', 'Lantern Flare'],
-  skeleton: ['Rattling Charge', 'Barrow Blade', 'Grave Echo'],
+  wisp: ['Radiance', 'Sacred Pulse', 'Lantern Flare'],
+  skeleton: ['Frozen Charge', 'Rime Blade', 'Winter Echo'],
   treant: ['Briar Lash', 'Splinterstorm', 'Bramble Grasp'],
   golem: ['Granite Knuckles', 'Fault Line', 'Quaking Stride'],
-  elemental: ['Cinder Burst', 'Thunderhead', 'Lava Surge'],
-  demon: ['Brimstone Lash', 'Hellfire Pact', 'Abyssal Grasp'],
+  fae: ['Prism Bolt', 'Glimmer Veil', 'Runic Spark'],
+  demon: ['Umbral Lash', 'Midnight Pact', 'Abyssal Grasp'],
   dragon: ['Cinder Fang', 'Molten Scales', 'Ashen Roar'],
 };
-const enhancementFactor = 2;
-export type FamiliarFamily = 'Beast' | 'Spirit' | 'Undead' | 'Nature' | 'Construct' | 'Elemental' | 'Demon' | 'Dragonkin';
+const majorEnhancements: Partial<Record<number, number>> = {100: 3, 250: 3, 500: 4, 1000: 4};
+const enhancementMultiplier = (level: number) => majorEnhancements[level] ?? 2;
+export type FamiliarFamily = 'Beast' | 'Spirit' | 'Undead' | 'Fey' | 'Nature' | 'Construct' | 'Demon' | 'Dragonkin';
 
 const roster = [
   ['rat', 'Rat', 'Beast', '🐀', 2, ['Sharpened Fangs', 'Diseased Bite', 'Dire Mutation', 'Ravenous Hunger', 'Monstrous Growth', 'Ancient Bloodline', 'Rat King']],
-  ['wisp', 'Wisp', 'Spirit', '✨', 3, ['Soul Spark', 'Phantom Light', 'Spirit Flame', 'Ethereal Surge', 'Astral Beacon', 'Veilfire', 'Eternal Light']],
-  ['skeleton', 'Skeleton', 'Undead', '💀', 4, ['Honed Bones', 'Grave Steel', 'Marrow Curse', 'Bone Legion', 'Deathless Oath', 'Crypt Champion', 'Sovereign of Bones']],
-  ['treant', 'Treant', 'Nature', '🌳', 5, ['Ironbark', 'Thorn Lash', 'Deep Roots', 'Wild Wrath', 'Ancient Canopy', 'Heartwood', 'Worldroot']],
+  ['wisp', 'Wisp', 'Spirit', '✨', 3, ['Sacred Spark', 'Hallowed Light', 'Spirit Flame', 'Ethereal Surge', 'Astral Beacon', 'Veilfire', 'Eternal Light']],
   ['golem', 'Golem', 'Construct', '🗿', 8, ['Stone Fists', 'Runic Core', 'Iron Plating', 'Seismic Slam', 'Obsidian Frame', 'Titan Alloy', 'Living Monolith']],
-  ['elemental', 'Elemental', 'Elemental', '🔥', 4, ['Kindling', 'Molten Core', 'Flame Spiral', 'Stormfire', 'Magma Heart', 'Primal Inferno', 'Cataclysm']],
-  ['demon', 'Demon', 'Demon', '👹', 6, ['Hellclaws', 'Brimstone', 'Soul Rend', 'Abyssal Pact', 'Infernal Dominion', 'Nether Crown', 'Archdemon']],
+  ['treant', 'Treant', 'Nature', '🌳', 5, ['Ironbark', 'Thorn Lash', 'Deep Roots', 'Wild Wrath', 'Ancient Canopy', 'Heartwood', 'Worldroot']],
+  ['skeleton', 'Skeleton', 'Undead', '💀', 4, ['Frostbound Bones', 'Rime Steel', 'Marrow Curse', 'Bone Legion', 'Deathless Oath', 'Crypt Champion', 'Sovereign of Bones']],
+  ['fae', 'Fae', 'Fey', '🧚', 4, ['Glimmer', 'Rune Dance', 'Prism Spiral', 'Arcane Veil', 'Moonlit Court', 'Starweave', 'Prismatic Crown']],
+  ['demon', 'Demon', 'Demon', '👹', 6, ['Shade Claws', 'Black Veil', 'Soul Rend', 'Abyssal Pact', 'Infernal Dominion', 'Nether Crown', 'Archdemon']],
   ['dragon', 'Dragon', 'Dragonkin', '🐉', 10, ['Razor Talons', 'Ember Breath', 'Scalefire', 'Wingstorm', 'Elder Flame', 'Wyrm Sovereign', 'Worldfire']],
 ] as const satisfies readonly (readonly [string, string, FamiliarFamily, string, number, readonly string[]])[];
 
@@ -47,10 +49,10 @@ export const familiars = roster.map(([id, name, family, glyph, interval, names],
     denominator *= growth.denominator;
   }
   return {
-    id, name, family, glyph, interval, baseDps,
+    id, name, family, glyph, interval, baseDps:Number(baseDps), damageType: familiarTypes[id],
     range: ['rat', 'skeleton', 'golem', 'demon'].includes(id) ? 'melee' : 'ranged',
     unlockCost: roundShopCost(unlockCost), index,
-    baseDamage: baseDps * interval,
+    baseDamage: baseDps * BigInt(interval),
     totals,
     bladeCost: roundShopCost(totals[familiarEconomy.bladeLevel]),
     enhancements: enhancementLevels.map(level => {
@@ -61,9 +63,9 @@ export const familiars = roster.map(([id, name, family, glyph, interval, names],
         upgradeName = themes[recurringRank % themes.length] + (rank > 1 ? ' ' + rank : '');
         recurringRank++;
       }
-      const squared = BigInt(level + 20) ** 2n;
-      return { level, name: upgradeName, multiplier: enhancementFactor,
-        cost: roundShopCost(roundRatio(totals[level] * (squared + 12800n), 4n * squared)) };
+      const required = BigInt(level);
+      return { level, name: upgradeName, multiplier: enhancementMultiplier(level),
+        cost: roundShopCost(roundRatio(totals[level] * (required + 45n), required + 20n)) };
     }),
   };
 });
@@ -72,13 +74,13 @@ export type Familiar = (typeof familiars)[number];
 
 export const bladeNames = {
   rat: 'Swarm Blade', wisp: 'Spirit Blade', skeleton: 'Bone Blade', treant: 'Thorn Blade',
-  golem: 'Stone Blade', elemental: 'Flame Blade', demon: 'Infernal Blade', dragon: 'Dragon Blade',
+  golem: 'Stone Blade', fae: 'Fae Blade', demon: 'Infernal Blade', dragon: 'Dragon Blade',
 };
-export function bladeBonus(state?: FamiliarState) {
-  return state?.blade ? state.level * familiarEconomy.bladePercentPerLevel : 0;
+export function bladeBonus(id: FamiliarId, state?: FamiliarState) {
+  return state?.blade ? BigInt(state.level) * familiarEconomy.base[id].bladePerLevel : 0n;
 }
 export function weaponBonus(pets: FamiliarProgress) {
-  return Object.values(pets).reduce((total, state) => total + bladeBonus(state), 0);
+  return familiars.reduce((total, f) => total + bladeBonus(f.id, pets[f.id]), 0n);
 }
 
 export function familiarDamageBonus(rank: number) {
@@ -86,13 +88,15 @@ export function familiarDamageBonus(rank: number) {
 }
 
 export function familiarBaseDamage(familiar: Familiar, state?: FamiliarState) {
-  return (state?.enhancements ?? []).reduce(damage => damage * BigInt(enhancementFactor), BigInt(familiar.baseDamage));
+  return (state?.enhancements ?? []).reduce(
+    (damage, level) => damage * BigInt(enhancementMultiplier(level)), familiar.baseDamage,
+  );
 }
 
 export function familiarStats(familiar: Familiar, state?: FamiliarState, damageRank = 0) {
   const level = state?.level ?? 0;
   const base = familiarBaseDamage(familiar, state);
-  const multiplier = Number(base / BigInt(familiar.baseDamage));
+  const multiplier = Number(base / familiar.baseDamage);
   const bonus = 100 + familiarDamageBonus(damageRank);
   const damage = Math.round(Number(base) * bonus / 100);
   const speed = level / familiar.interval;
