@@ -3,9 +3,9 @@ import { affinityPercent, regionAffinity } from '../src/dungeon/affinities.ts';
 import { familiarMetrics } from './familiar-metrics.mjs';
 import { away, claim, dispatch, refresh, successChance } from '../src/dungeon/expeditions.ts';
 import { canLearn } from '../src/dungeon/talents.ts';
-import { addEchoes, familiarEconomy, prestigeLevel, prestigeThreshold, permanentPower, legacyThresholds } from '../src/dungeon/balance.ts';
+import { addEchoes, prestigeLevel, prestigeThreshold, permanentPower, legacyThresholds } from '../src/dungeon/balance.ts';
 import { changeGear, itemById } from '../src/dungeon/equipment.ts';
-import { advanceFamiliarAttacks, familiars, familiarOffer } from '../src/dungeon/familiars.ts';
+import { advanceFamiliarAttacks, nextBlade, familiars, familiarOffer } from '../src/dungeon/familiars.ts';
 import { simulateOffline } from '../src/dungeon/offline.ts';
 import { abilities, abilityReady, allocatePoint, ascend, beginNextRun, buyUpgrade, catchWisp, combatInterval,
   currentEncounter, levelProgress, pendingPoints, prestigeReward, resolveAttack, startCampaign, strike, upgradeCost } from '../src/dungeon/progression.ts';
@@ -93,7 +93,8 @@ function shop() {
     }
     const pet = p.familiars[f.id];
     if (!pet) continue;
-    if (pet.level>=familiarEconomy.bladeLevel && !pet.blade && f.bladeCost<=limit)
+    const blade = nextBlade(f,pet);
+    if (blade?.unlocked && blade.cost<=limit)
       p=buyUpgrade(p,{familiar:f.id,blade:true});
     for (const e of f.enhancements) {
       if (e.level > pet.level || e.cost>limit || e.cost>p.essence) break;

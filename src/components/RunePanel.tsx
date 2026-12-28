@@ -8,7 +8,7 @@ import {
   slotNames,
   slotUnlocked,
   type Slot,
-  itemById,
+  catalogItem,
   maxRecipeRank,
   type GearAction,
   type Gear,
@@ -59,7 +59,7 @@ export function RunePanel({
       : slots.find((s) => slotUnlocked(gear, s) && gear.equipped[s]);
   const id = selectedSlot ? (gear.equipped[selectedSlot] ?? '') : '';
   const owned = gear.owned[id];
-  const item = itemById.get(id);
+  const item = catalogItem(id);
   const recipe = recipes[choice];
   const nextRank = owned?.recipe === choice ? (owned.recipeRank ?? 1) + 1 : 1;
   const [selected, select] = useState<number>();
@@ -130,7 +130,7 @@ export function RunePanel({
           ) : (
             <>
               <Text style={ui.gold}>
-                {itemById.get(id)?.name} ·{' '}
+                {catalogItem(id)?.name} ·{' '}
                 {owned.recipe
                   ? recipes[owned.recipe].name +
                     ' \u00b7 Rank ' +

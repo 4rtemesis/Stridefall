@@ -164,6 +164,11 @@ for (const slot of armorSlots) for (const set of setIds) {
 }
 // Retired accessories remain inspectable, protected, and salvageable at their original rarity.
 export function catalogItem(id: string) {
+  const base = id.split('#')[0];
+  if (base !== id) {
+    const item = itemById.get(base);
+    return item && { ...item, id };
+  }
   const current = itemById.get(id);
   if (current) return current;
   const [rarity, slot, key] = id.split('/');
@@ -175,7 +180,7 @@ export function catalogItem(id: string) {
 
 // Rare sets share the motif across slots, including items in existing saves.
 export const rareSet = (item: Item) => item.rarity === 'rare' && !item.retired
-  ? rarePairs.get(canonicalArmorId(item.id).split('/')[2]) : undefined;
+  ? rarePairs.get(canonicalArmorId(item.id.split('#')[0]).split('/')[2]) : undefined;
 export const rareBonus = (item: Item) => {
   const set = rareSet(item);
   if (!set) return [] as const;
@@ -192,7 +197,9 @@ const fragmentLoot = (rarity: Rarity, count: number) =>
 export const emptyFragments = (): Fragments => ({ uncommon: 0, rare: 0, epic: 0 });
 export const portraits = ['ember', 'frost', 'thorn', 'dusk'] as const;
 export type Portrait = typeof portraits[number];
-export type Gear = { scrapRemainder?: number; portrait?: Portrait; forgeRevision?: number; fragments: Fragments; retainedLevel?: number; legacyRing?: boolean; runes: Dust; puzzle?: Puzzle; sequence: number; firstGuardian?: boolean; dust: number; prestigeLevel: number; owned: Record<string, OwnedItem>; equipped: Partial<Record<Slot, string>>; scraps: number; highestDungeon: number };
+export type AutoSalvage = { duplicates: boolean; rarities: Rarity[] };
+export const defaultAutoSalvage: AutoSalvage = { duplicates: true, rarities: [] };
+export type Gear = { autoSalvage?: AutoSalvage; discovered?: string[]; scrapRemainder?: number; portrait?: Portrait; forgeRevision?: number; fragments: Fragments; retainedLevel?: number; legacyRing?: boolean; runes: Dust; puzzle?: Puzzle; sequence: number; firstGuardian?: boolean; dust: number; prestigeLevel: number; owned: Record<string, OwnedItem>; equipped: Partial<Record<Slot, string>>; scraps: number; highestDungeon: number };
 export const startGear = (prestigeLevel = 0): Gear => ({ fragments: emptyFragments(), runes: emptyDust(), sequence: 0, dust: 0, prestigeLevel, owned: {}, equipped: {}, scraps: 0, highestDungeon: 1 });
 const rarityTier = (dungeon: number, ordinary = true) => (ordinary ? gearBalance.rarityDungeons : gearBalance.guardianDungeons).filter(threshold => dungeon >= threshold).length - 1;
 const randomIndex = (length: number, random: () => number) => Math.min(length - 1, Math.floor(random() * length));
@@ -253,7 +260,7 @@ function computeBonuses(gear: Gear) {
   let active: SetId | undefined;
   for (const slot of slots) {
     const id = gear.equipped[slot];
-    const item = id && itemById.get(id);
+    const item = id && catalogItem(id);
     if (!item || !gear.owned[item.id] || !slotUnlocked(gear, slot)) continue;
     if (item.ring) ringEffects.add(item.ring);
     const recipe = gear.owned[item.id].recipe;
@@ -310,13 +317,16 @@ export function convertFragments(gear: Gear, destination: FragmentTier, count: n
 function craftPool(gear: Gear, target: CraftTarget) {
   const slot = target.slot === 'ring2' ? 'ring' : target.slot;
   if (!slotUnlocked(gear, target.slot) || !rarityUnlocked(gear, target.rarity)) return [];
-  return pools[rarities.indexOf(target.rarity)].filter(item => item.slot === slot && !gear.owned[item.id]);
+  const pool = pools[rarities.indexOf(target.rarity)].filter(item => item.slot === slot);
+  const owned = new Set(Object.keys(gear.owned).map(baseItemId));
+  const missing = pool.filter(item => !owned.has(item.id));
+  return missing.length ? missing : pool;
 }
 export const craftCost = (target: CraftTarget) => gearBalance.baseCraftCost[target.slot] * gearBalance.craftMultiplier[target.rarity];
 export const fragmentCost = (rarity: Rarity) => rarity === 'common' ? 0 : gearBalance.craftFragments;
 export function craftIssue(gear: Gear, target: CraftTarget) {
   if (!slots.includes(target.slot) || !rarityUnlocked(gear, target.rarity) || !slotUnlocked(gear, target.slot)) return 'Locked recipe';
-  if (!craftPool(gear, target).length) return 'All matching items owned';
+  if (!craftPool(gear, target).length) return 'No matching recipe';
   if (!Number.isSafeInteger(gear.scraps) || (target.rarity !== 'common' && !Number.isSafeInteger(gear.fragments[target.rarity]))) return 'Invalid balance';
   const scraps = craftCost(target) - gear.scraps;
   const fragments = target.rarity === 'common' ? 0 : fragmentCost(target.rarity) - gear.fragments[target.rarity];
@@ -324,7 +334,7 @@ export function craftIssue(gear: Gear, target: CraftTarget) {
   return shortfall.length ? 'Need ' + shortfall.join(' + ') : '';
 }
 export const canCraft = (gear: Gear, target: CraftTarget) => !craftIssue(gear, target);
-export type Loot = { id?: string; scraps: number; duplicate?: boolean; fragments?: Partial<Fragments> };
+export type Loot = { variation?: number; salvaged?: string; salvageScraps?: number; id?: string; scraps: number; duplicate?: boolean; fragments?: Partial<Fragments> };
 export function rollLoot(gear: Gear, kind: keyof typeof gearBalance.loot, random: () => number, dungeon = gear.highestDungeon, floor = 2, bonusDrop = 0, previewNext = false): Loot {
   const tutorialFloor = dungeon === 1 && floor === 1;
   const ordinary = kind === 'ordinary';
@@ -349,8 +359,7 @@ export function rollLoot(gear: Gear, kind: keyof typeof gearBalance.loot, random
   }
   const item = pool[randomIndex(pool.length, random)];
   if (!item) return { scraps };
-  if (ordinary && gear.owned[item.id]) return { scraps: scraps + salvageYield(item), duplicate: true, ...fragmentLoot(rarity, gearBalance.salvageFragments) };
-  return kind === 'boss' ? { id: item.id, scraps, ...fragmentLoot(rarity, 1) } : { id: item.id, scraps };
+  return resolveDrop(gear, item, kind === 'boss' ? { scraps, ...fragmentLoot(rarity, 1) } : { scraps });
 }
 export function addFragments(current: Fragments, delta?: Partial<Fragments>): Fragments {
   if (!delta) return current;
@@ -358,10 +367,44 @@ export function addFragments(current: Fragments, delta?: Partial<Fragments>): Fr
   for (const rarity of fragmentRarities) next[rarity] += delta[rarity] ?? 0;
   return next;
 }
+export const baseItemId = (id: string) => canonicalArmorId(id.split('#')[0]);
+
+// Only the incoming, unmodified copy can be salvaged. Existing inventory is read-only here.
+function resolveDrop(gear: Gear, item: Item, rewards: Loot, variation = 0, crafted = false): Loot {
+  const settings = gear.autoSalvage ?? defaultAutoSalvage;
+  const copies = Object.entries(gear.owned).filter(([id]) => baseItemId(id) === item.id);
+  const known = copies.length > 0 || gear.discovered?.includes(item.id);
+  const candidate = Object.fromEntries(itemStats(item, 0, variation));
+  const duplicate = copies.some(([, owned]) => {
+    const stats = Object.fromEntries(ownedItemStats(item, owned));
+    return attributeIds.every(stat => (stats[stat] ?? 0) >= (candidate[stat] ?? 0));
+  });
+  const rarityMatch = !crafted && settings.rarities.includes(item.rarity) && (!copies.length || duplicate);
+  if (known && slotUnlocked(gear, item.slot) && ((settings.duplicates && duplicate) || rarityMatch)) {
+    const scraps = rewards.scraps + salvageYield(item);
+    const salvageScraps = scrapIncome(gear, scraps).scraps - scrapIncome(gear, rewards.scraps).scraps;
+    return { ...rewards, salvaged: item.id, duplicate, scraps, salvageScraps,
+      ...(item.rarity !== 'common' && { fragments: { ...rewards.fragments,
+        [item.rarity]: (rewards.fragments?.[item.rarity] ?? 0) + gearBalance.salvageFragments } }) };
+  }
+  const stack = copies.find(([id, owned]) => !owned.rank && !owned.recipe && !owned.enchantment &&
+    !owned.locked && !Object.values(gear.equipped).includes(id) && (owned.variation ?? 0) === variation);
+  let id = stack?.[0] ?? item.id;
+  if (!stack) {
+    for (let suffix = 1; gear.owned[id]; suffix++) id = item.id + '#' + suffix;
+  }
+  return { ...rewards, id, ...(variation && { variation }) };
+}
+
 export function collect(gear: Gear, loot: Loot): Gear {
-  const owned = loot.id && gear.owned[loot.id];
-  const item = owned ? { ...owned, copies: (owned.copies ?? 1) + 1 } : { rank: 0, isNew: true };
-  return { ...gear, fragments: addFragments(gear.fragments, loot.fragments), ...scrapIncome(gear, loot.scraps), owned: loot.id ? { ...gear.owned, [loot.id]: item } : gear.owned };
+  const income = { ...gear, fragments: addFragments(gear.fragments, loot.fragments), ...scrapIncome(gear, loot.scraps) };
+  if (!loot.id) return income;
+  const id = baseItemId(loot.id);
+  const discovered = gear.discovered ?? [...new Set(Object.keys(gear.owned).map(baseItemId))];
+  const owned = gear.owned[loot.id];
+  const item = owned ? { ...owned, copies: (owned.copies ?? 1) + 1 } :
+    { rank: 0, isNew: true, ...(loot.variation && { variation: loot.variation }) };
+  return { ...income, discovered: discovered.includes(id) ? discovered : [...discovered, id], owned: { ...gear.owned, [loot.id]: item } };
 }
 export function markGearSeen(gear: Gear, ids: string[]): Gear {
   const fresh = ids.filter(id => gear.owned[id]?.isNew);
@@ -379,9 +422,11 @@ export function craft(gear: Gear, target: CraftTarget, random = Math.random) {
   const pool = craftPool(gear, target);
   const item = pool[randomIndex(pool.length, random)];
   if (!item) return { gear };
-  const crafted = collect(gear, { id: item.id, scraps: -cost, ...fragmentLoot(target.rarity, -fragmentCost(target.rarity)) });
-  if (item.set) crafted.owned[item.id].variation = randomIndex(3, random) - 1;
-  return { gear: { ...crafted, forgeRevision: (gear.forgeRevision ?? 0) + 1 }, id: item.id };
+  const paid = { ...gear, scraps: gear.scraps - cost, fragments: addFragments(gear.fragments,
+    fragmentLoot(target.rarity, -fragmentCost(target.rarity)).fragments), forgeRevision: (gear.forgeRevision ?? 0) + 1 };
+  const loot = resolveDrop(paid, item, { scraps: 0 }, item.set ? randomIndex(3, random) - 1 : 0, true);
+  const crafted = collect(paid, loot);
+  return { gear: crafted, id: loot.id, salvaged: loot.salvaged, scraps: crafted.scraps - paid.scraps, fragments: loot.fragments };
 }
 export type GearAction = 'disenchant' | 'equip' | 'unequip' | 'salvage' | 'lock' | { ringSlot: 'ring' | 'ring2' } | { recipe: Recipe; previous?: Recipe };
 export function salvageYield(item: Item) {
@@ -507,7 +552,7 @@ export function setSummary(gear: Gear, names: Record<Attribute, { name: string }
   const { counts, rareCounts } = equippedBonuses(gear);
   const rows = new Map<string, { name: string; pieces: number; pair: string; full?: string }>();
   for (const slot of slots) {
-    const item = itemById.get(gear.equipped[slot] ?? '');
+    const item = catalogItem(gear.equipped[slot] ?? '');
     if (!item) continue;
     const motif = rareSet(item);
     if (motif && rareCounts.has(motif)) {

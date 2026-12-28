@@ -75,22 +75,24 @@ test('each four-piece activates both bonuses, a removed piece deactivates it, an
   assert.equal(bonuses.stats.haste, 29);
 });
 
-test('crafting filters ownership and unlocked rarities, and guaranteed duplicate boss drops stack', () => {
+test('crafting filters ownership and unlocked rarities, and duplicate boss drops follow the salvage setting', () => {
   let gear = { ...startGear(), scraps: 50_000, fragments: {uncommon:4,rare:4,epic:4} };
   const first = rollLoot(gear, 'boss', () => 0);
   assert.ok(first.id.startsWith('common/'));
   gear = collect(gear, first);
+  assert.equal(rollLoot(gear, 'boss', () => 0).salvaged, first.id);
+  gear = { ...gear, autoSalvage: { duplicates: false, rarities: [] } };
   assert.equal(collect(gear, rollLoot(gear, 'boss', () => 0)).owned[first.id].copies, 2);
   assert.ok(rollLoot(gear, 'boss', () => 0.5).id);
   const target={slot:'helmet',rarity:'common'};
-  while (canCraft(gear,target)) {
+  while (items.some(item => item.slot === target.slot && item.rarity === target.rarity && !gear.owned[item.id])) {
     const result = craft(gear, target, () => 0);
     assert.ok(result.id.startsWith('common/'));
     assert.ok(!gear.owned[result.id]);
     assert.equal(gear.scraps - result.gear.scraps, 30);
     gear = result.gear;
   }
-  assert.equal(craft(gear,target).gear, gear);
+  assert.ok(craft(gear,target).id);
   gear = { ...gear, highestDungeon: 5 };
   assert.ok(craft(gear, {...target, rarity:'uncommon'}, () => 0).id.startsWith('uncommon/'));
   gear = { ...gear, highestDungeon: 20 };
@@ -405,7 +407,8 @@ test('one offline dungeon settles all ten elite drops and opens the next dungeon
   assert.equal(summary.xp, dungeons[0].floors.flatMap(f => f.encounters).reduce((n,e) => n+e.xp,0));
   assert.equal(progress.dungeonIndex, 1);
   assert.equal(progress.hp, 10240n);
-  assert.equal(Object.values(progress.gear.owned).reduce((n,item) => n+(item.copies ?? 1),0),2);
+  assert.equal(Object.values(progress.gear.owned).reduce((n,item) => n+(item.copies ?? 1),0),1);
+  assert.equal(summary.autoSalvaged,1);
   assert.ok(simulateOffline(progress,200000,202000).summary.essence > 0n);
 });
 
@@ -470,7 +473,7 @@ test('ordinary rolls allow scraps alone, tier-only equipment and auto-salvage on
       const loot = rollLoot(gear,'ordinary',random(0,roll,0,roll),dungeon);
       assert.ok(loot.id.startsWith(rarity + '/'));
       const duplicate = rollLoot(collect(gear,loot),'ordinary',random(0,roll,0,roll),dungeon);
-      assert.deepEqual(duplicate,{scraps:expected + salvageYield(items.find(i=>i.id===loot.id)),duplicate:true,...(rarity==='common'?{}:{fragments:{[rarity]:1}})});
+      assert.deepEqual(duplicate,{scraps:expected + salvageYield(items.find(i=>i.id===loot.id)),duplicate:true,salvaged:loot.id,salvageScraps:salvageYield(items.find(i=>i.id===loot.id)),...(rarity==='common'?{}:{fragments:{[rarity]:1}})});
     }
   }
 });

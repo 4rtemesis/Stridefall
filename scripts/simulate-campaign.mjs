@@ -1,10 +1,10 @@
 import { affinityPercent, regionAffinity } from '../src/dungeon/affinities.ts';
 import { familiarMetrics } from './familiar-metrics.mjs';
 import { rollWisp, wispDelay } from '../src/dungeon/wisps.ts';
-﻿import { weaponBalance, familiarEconomy } from '../src/dungeon/balance.ts';
+﻿import { weaponBalance } from '../src/dungeon/balance.ts';
 import { readFileSync } from 'node:fs';
-import { advanceFamiliarAttacks, familiars, familiarOffer } from '../src/dungeon/familiars.ts';
-import { changeGear, itemById } from '../src/dungeon/equipment.ts';
+import { advanceFamiliarAttacks, nextBlade, familiars, familiarOffer } from '../src/dungeon/familiars.ts';
+import { changeGear, catalogItem } from '../src/dungeon/equipment.ts';
 import { simulateOffline } from '../src/dungeon/offline.ts';
 import { abilities, autoCastSlots, abilityReady, allocatePoint, ascend, familiarHitDamage, familiarUnit, beginNextRun, buyUpgrade, catchWisp, combatInterval, configureAutoCast, currentEncounter, levelProgress, migrateCampaign, nextAutoCast, pendingPoints, prestigeReward, resolveAttack, startCampaign, strike, upgradeCost } from '../src/dungeon/progression.ts';
 
@@ -76,10 +76,11 @@ function shop() {
       if (offer.nextCost && weight*dps/Number(offer.nextCost) > score) {
         best = { familiar:f.id, quantity:1 }; score = weight*dps/Number(offer.nextCost);
       }
-      if (level >= familiarEconomy.bladeLevel && !state.blade) {
+      const bladeOffer = nextBlade(f, state);
+      if (bladeOffer?.unlocked) {
         const blade = {familiar:f.id,blade:true};
-        const armed = buyUpgrade({...p,essence:f.bladeCost},blade);
-        const gain = (weaponDps(armed)-before) / Number(f.bladeCost);
+        const armed = buyUpgrade({...p,essence:bladeOffer.cost},blade);
+        const gain = (weaponDps(armed)-before) / Number(bladeOffer.cost);
         if (gain > score) { best=blade; score=gain; }
       }
       const e = f.enhancements.find(e => e.level <= level && !state.enhancements.includes(e.level));
@@ -135,8 +136,8 @@ runs: for (const [runIndex, goal] of goals.entries()) {
     startEnemy = clock;
     for (const loot of result.rolls ?? []) {
       if (!loot.id) continue;
-      const item = itemById.get(loot.id);
-      const worn = itemById.get(p.gear.equipped[item.slot]);
+      const item = catalogItem(loot.id);
+      const worn = catalogItem(p.gear.equipped[item.slot] ?? '');
       if (!worn || (item.stats.damage ?? 0) > (worn.stats.damage ?? 0)) p = {...p,gear:changeGear(p.gear,'equip',item.id)};
     }
     if (kills.length === 10) {

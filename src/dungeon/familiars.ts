@@ -2,7 +2,7 @@ import { familiarTypes } from './affinities.ts';
 import { combatBalance, familiarEconomy, roundShopCost, roundRatio } from './balance.ts';
 
 export const familiarLevelCap = 1000;
-const enhancementLevels = [5, 10, 25, ...Array.from({ length: 10 }, (_, i) => (i + 1) * 50), ...Array.from({ length: 5 }, (_, i) => (i + 6) * 100)];
+const enhancementLevels = [5, 10, ...Array.from({ length: 40 }, (_, i) => 25 * (i + 1))];
 const namedLevels = [5, 10, 25, 50, 100, 250, 500];
 const recurringEnhancements = {
   rat: ['Swarm Frenzy', 'Plague Teeth', 'Burrow Ambush'],
@@ -14,8 +14,10 @@ const recurringEnhancements = {
   demon: ['Umbral Lash', 'Midnight Pact', 'Abyssal Grasp'],
   dragon: ['Cinder Fang', 'Molten Scales', 'Ashen Roar'],
 };
-const majorEnhancements: Partial<Record<number, number>> = {100: 3, 250: 3, 500: 4, 1000: 4};
-const enhancementMultiplier = (level: number) => majorEnhancements[level] ?? 2;
+// One tier-specific milestone tunes mature roster shares without changing unlock payback.
+const level75Multiplier = { rat: 2, wisp: 4, golem: 3, treant: 3, skeleton: 4, fae: 4, demon: 5, dragon: 5 };
+const enhancementMultiplier = (id: FamiliarId, level: number) =>
+  level < 25 || level % 25 !== 0 ? 2 : level < 75 ? 3 : level === 75 ? level75Multiplier[id] : level < 125 ? 4 : level < 200 ? 12 : 7;
 export type FamiliarFamily = 'Beast' | 'Spirit' | 'Undead' | 'Fey' | 'Nature' | 'Construct' | 'Demon' | 'Dragonkin';
 
 const roster = [
@@ -30,7 +32,7 @@ const roster = [
 ] as const satisfies readonly (readonly [string, string, FamiliarFamily, string, number, readonly string[]])[];
 
 export type FamiliarId = (typeof roster)[number][0];
-export type FamiliarState = { level: number; enhancements: number[]; blade?: boolean };
+export type FamiliarState = { level: number; enhancements: number[]; blade?: boolean; bladeRank?: number };
 export type FamiliarProgress = Partial<Record<FamiliarId, FamiliarState>>;
 export type FamiliarHits = Partial<Record<FamiliarId, number>>;
 export type PurchaseQuantity = 1 | 10 | 100 | 'max';
@@ -64,7 +66,7 @@ export const familiars = roster.map(([id, name, family, glyph, interval, names],
         recurringRank++;
       }
       const required = BigInt(level);
-      return { level, name: upgradeName, multiplier: enhancementMultiplier(level),
+      return { level, name: upgradeName, multiplier: enhancementMultiplier(id, level),
         cost: roundShopCost(roundRatio(totals[level] * (required + 45n), required + 20n)) };
     }),
   };
@@ -76,11 +78,38 @@ export const bladeNames = {
   rat: 'Swarm Blade', wisp: 'Spirit Blade', skeleton: 'Bone Blade', treant: 'Thorn Blade',
   golem: 'Stone Blade', fae: 'Fae Blade', demon: 'Infernal Blade', dragon: 'Dragon Blade',
 };
-export function bladeBonus(id: FamiliarId, state?: FamiliarState) {
-  return state?.blade ? BigInt(state.level) * familiarEconomy.base[id].bladePerLevel : 0n;
+export const purchasedBladeRank = (state?: FamiliarState) => state?.bladeRank ?? (state?.blade ? 1 : 0);
+
+export function nextBlade(familiar: Familiar, state?: FamiliarState) {
+  const rank = purchasedBladeRank(state) + 1;
+  const level = rank * familiarEconomy.bladeLevel;
+  return level > familiarLevelCap ? undefined : { rank, level, cost: roundShopCost(roundRatio(familiar.totals[level] * familiarEconomy.bladeCostPercent, 100n)), unlocked: (state?.level ?? 0) >= level };
 }
-export function weaponBonus(pets: FamiliarProgress) {
-  return familiars.reduce((total, f) => total + bladeBonus(f.id, pets[f.id]), 0n);
+
+export function unmodifiedDps(familiar: Familiar, state?: FamiliarState) {
+  return familiarBaseDamage(familiar, state) * BigInt(state?.level ?? 0) / BigInt(familiar.interval);
+}
+
+export const bladeEffects = {
+  rat: { perRank: 10, description: 'chance to apply poison' },
+  wisp: { perRank: 10, description: 'resource generation' },
+  golem: { perRank: 10, description: 'weapon damage' },
+  treant: { perRank: 10, description: 'familiar damage' },
+  skeleton: { perRank: 0.5, description: 'crit multiplier' },
+  fae: { perRank: 10, description: 'auto-attack speed' },
+  demon: { perRank: 20, description: 'auto damage at full resource' },
+  dragon: { perRank: 25, description: 'damage vs. guardians and bosses' },
+};
+
+export type BladeLoadout = { equippedBlade?: FamiliarId; familiars: FamiliarProgress };
+export function bladeEffect(p: BladeLoadout, id: FamiliarId) {
+  return p.equippedBlade === id ? purchasedBladeRank(p.familiars[id]) * bladeEffects[id].perRank : 0;
+}
+
+export function describeBlade(id: FamiliarId, rank: number) {
+  const effect = bladeEffects[id];
+  return (id === 'rat' ? '' : '+') + effect.perRank * rank +
+    (id === 'skeleton' ? '\u00d7 ' : '% ') + effect.description;
 }
 
 export function familiarDamageBonus(rank: number) {
@@ -89,7 +118,7 @@ export function familiarDamageBonus(rank: number) {
 
 export function familiarBaseDamage(familiar: Familiar, state?: FamiliarState) {
   return (state?.enhancements ?? []).reduce(
-    (damage, level) => damage * BigInt(enhancementMultiplier(level)), familiar.baseDamage,
+    (damage, level) => damage * BigInt(enhancementMultiplier(familiar.id, level)), familiar.baseDamage,
   );
 }
 

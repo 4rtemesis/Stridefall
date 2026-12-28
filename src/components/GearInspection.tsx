@@ -1,10 +1,11 @@
 import { Text, View } from 'react-native';
 import { accessLevel } from '../dungeon/balance';
 import {
+  attributeIds,
   enchantingLevel,
   equippedBonuses,
   gearBalance,
-  itemById,
+  catalogItem,
   ownedItemStats,
   rareBonus,
   rareSet,
@@ -99,7 +100,7 @@ export function GearInspection({
   choose: (slot: Slot) => void;
 }) {
   const gear = p.gear;
-  const old = itemById.get(gear.equipped[target] ?? '');
+  const old = catalogItem(gear.equipped[target] ?? '');
   const triggers =
     change?.changes.flatMap((group) => group.triggers.map((trigger) => ({ group, ...trigger }))) ?? [];
   return (
@@ -114,30 +115,24 @@ export function GearInspection({
             ) : (
               <Text style={ui.muted}>Empty {slotNames[target]} slot</Text>
             )}
-          {!!change?.deltas.length && (
-            <View style={ui.wrap}><Text style={ui.muted}>If equipped</Text>
-              {change.deltas.map(({ stat, value }) => (
-                <View
-                  key={stat}
-                  accessible
-                  accessibilityLabel={attributes[stat].name + ' ' + (value > 0 ? '+' : '') + value}
-                  style={ui.row}
-                >
-                  <StatIcon stat={stat} size={16} />
-                  <Text style={value > 0 ? ui.up : ui.down}>
-                    {value > 0 ? '+' : ''}
-                    {Number(value.toFixed(1))}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          )}
             </View>
           </>
         )}
       </View>
       {!!change && (
         <>
+          <Text style={ui.muted}>If equipped</Text>
+          <View style={{ flexDirection: 'row' }}>
+            {attributeIds.map(stat => {
+              const value = change.deltas.find(delta => delta.stat === stat)?.value ?? 0;
+              const label = (value > 0 ? '+' : '') + Number(value.toFixed(1));
+              return <View key={stat} accessible accessibilityLabel={attributes[stat].name + ' ' + label}
+                style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
+                <StatIcon stat={stat} size={14} />
+                <Text numberOfLines={1} adjustsFontSizeToFit style={[value > 0 ? ui.up : value < 0 ? ui.down : ui.muted, { flexShrink: 1 }]}>{label}</Text>
+              </View>;
+            })}
+          </View>
           {item.ring && slotUnlocked(gear, 'ring2') && (
             <View style={ui.row}>
               {(['ring', 'ring2'] as const).map((slot) => (

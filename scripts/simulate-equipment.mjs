@@ -1,5 +1,5 @@
 // Replay the campaign loot schedule. Each run banks after a new personal best.
-import { armorSlots, changeGear, collect, craft, itemById, itemStats, rollLoot, sets, startGear } from '../src/dungeon/equipment.ts';
+import { armorSlots, changeGear, collect, craft, catalogItem, itemStats, rollLoot, sets, startGear } from '../src/dungeon/equipment.ts';
 import { prestigeLevel } from '../src/dungeon/balance.ts';
 import { campaignDungeon } from '../src/dungeon/definition.ts';
 import { criticalChance, earnedPoints, echoesFor, levelProgress, resolveAttack, startCampaign } from '../src/dungeon/progression.ts';
@@ -18,7 +18,7 @@ for (let d = 1; d <= 22; d++) {
 }
 const pieces = Object.keys(sets).map(name => armorSlots.map(slot => 'epic/'+slot+'/'+name));
 const assassin = pieces[Object.keys(sets).indexOf('assassin')];
-const precision = (gear,id) => id ? itemStats(itemById.get(id),0,gear.owned[id].variation).find(([stat]) => stat==='critical')?.[1] ?? 0 : 0;
+const precision = (gear,id) => id ? itemStats(catalogItem(id),0,gear.owned[id].variation).find(([stat]) => stat==='critical')?.[1] ?? 0 : 0;
 
 for (const crafting of [false,true]) {
   const results = [];
@@ -28,7 +28,7 @@ for (const crafting of [false,true]) {
     let gear=startGear(), epicClears=0, crafts=0, drops=0, guardians=0;
     const result={};
     function wear(id) {
-      const item=itemById.get(id);
+      const item=catalogItem(id);
       if (item && !item.ring && precision(gear,id)>precision(gear,gear.equipped[item.slot])) gear=changeGear(gear,'equip',id);
     }
     for (let goal=2;goal<=22;goal++) {
@@ -50,7 +50,7 @@ for (const crafting of [false,true]) {
         if (crafting && gear.highestDungeon>=11) {
           for (const id of assassin) {
             if (gear.owned[id]) continue;
-            const slot=itemById.get(id).slot;
+            const slot=catalogItem(id).slot;
             while (!gear.owned[id]) {
               const made=craft(gear,{slot,rarity:'epic'},random);
               if (!made.id) break;
@@ -79,10 +79,10 @@ for (const crafting of [false,true]) {
       // individual pieces. A slightly smaller stat line can win the set bonus.
       let chance=criticalChance(p,0);
       for (const ids of pieces) {
-        if (sets[itemById.get(ids[0]).set][2] !== 'critical') continue;
+        if (sets[catalogItem(ids[0]).set][2] !== 'critical') continue;
         const have=ids.filter(id=>gear.owned[id]);
         for (const [index, first] of have.entries()) for (const second of have.slice(index+1)) {
-          const pair={...gear,equipped:{...gear.equipped,[itemById.get(first).slot]:first,[itemById.get(second).slot]:second}};
+          const pair={...gear,equipped:{...gear.equipped,[catalogItem(first).slot]:first,[catalogItem(second).slot]:second}};
           const improved=criticalChance({...p,gear:pair},0);
           if (improved>chance) { chance=improved; p.gear=pair; }
         }

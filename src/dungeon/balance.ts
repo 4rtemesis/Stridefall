@@ -19,22 +19,27 @@ export const combatBalance = {
 export const stepsPerCharge = 1000;
 
 export const weaponBalance = {
+  // Bound the steeper segment by infusion rank so banking a Dragon cannot change a quoted price.
+  midGrowth: { numerator: 91n, denominator: 40n },
+  midStart: 68,
+  midEnd: 180,
   openingCosts: [200n, 1000n, 5000n],
-  infusionGrowth: { numerator: 11n, denominator: 4n },
+  infusionGrowth: { numerator: 111n, denominator: 50n },
 };
 
 export const familiarEconomy = {
   base: {
-    rat:       { unlockCost: 100n, baseDps: 1n, bladePerLevel: 20n },
-    wisp:      { unlockCost: 40_000n, baseDps: 100n, bladePerLevel: 1_300n },
-    golem:     { unlockCost: 40_000_000n, baseDps: 60_000n, bladePerLevel: 167_000n },
-    treant:    { unlockCost: 40_000_000_000n, baseDps: 26_000_000n, bladePerLevel: 21_000_000n },
-    skeleton:  { unlockCost: 40_000_000_000_000n, baseDps: 12_000_000_000n, bladePerLevel: 2_700_000_000n },
-    fae:       { unlockCost: 40_000_000_000_000_000n, baseDps: 5_000_000_000_000n, bladePerLevel: 350_000_000_000n },
-    demon:     { unlockCost: 40_000_000_000_000_000_000n, baseDps: 2_000_000_000_000_000n, bladePerLevel: 45_000_000_000_000n },
-    dragon:    { unlockCost: 40_000_000_000_000_000_000_000n, baseDps: 1_000_000_000_000_000_000n, bladePerLevel: 2_900_000_000_000_000n },
+    rat:       { unlockCost: 200n, baseDps: 1n },
+    wisp:      { unlockCost: 100_000n, baseDps: 100n },
+    golem:     { unlockCost: 100_000_000n, baseDps: 66_000n },
+    treant:    { unlockCost: 100_000_000_000n, baseDps: 30_000_000n },
+    skeleton:  { unlockCost: 100_000_000_000_000n, baseDps: 11_000_000_000n },
+    fae:       { unlockCost: 100_000_000_000_000_000n, baseDps: 5_000_000_000_000n },
+    demon:     { unlockCost: 100_000_000_000_000_000_000n, baseDps: 1_900_000_000_000_000n },
+    dragon:    { unlockCost: 100_000_000_000_000_000_000_000n, baseDps: 1_000_000_000_000_000_000n },
   },
   bladeLevel: 100,
+  bladeCostPercent: 100n,
   lateLevelCostGrowth: { numerator: 11n, denominator: 10n },
   levelCostGrowth: { numerator: 23n, denominator: 20n },
 };
@@ -83,14 +88,23 @@ export const exactEchoes = (value: bigint): Echoes =>
   value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER) ? Number(value) : value;
 export const addEchoes = (left: Echoes, right: Echoes) => exactEchoes(BigInt(left) + BigInt(right));
 export const prestigeLevel = (echoes: Echoes) => legacyThresholds.filter(value => echoes >= value).length - 1;
+export function nextPrestigeMilestone(projected: Echoes) {
+  const level = prestigeLevel(projected);
+  const next = prestigeThreshold(level + 1);
+  if (next === undefined) return undefined;
+  const floor = BigInt(legacyThresholds[level]);
+  const remaining = BigInt(next) - BigInt(projected);
+  const percent = Number((BigInt(projected) - floor) * 10000n / (BigInt(next) - floor)) / 100;
+  return { level: level + 1, next, remaining, percent };
+}
 // Old saves can retain feature access and talent budgets above their displayed milestone.
 export const accessLevel = (gear?: { prestigeLevel: number; retainedLevel?: number }) =>
   Math.max(gear?.prestigeLevel ?? 0, gear?.retainedLevel ?? 0);
 export const echoPowerUnits = (echoes: Echoes) => 10_000n + BigInt(echoes) * BigInt(prestigeBalance.damageBasisPoints);
 // Approximation for simulation purchase priorities only.
 export const permanentPower = (echoes: Echoes) => Number(echoPowerUnits(echoes)) / 10_000;
-export const scaledWithEchoes = (base: bigint, multiplier: number, echoes: Echoes) =>
-  roundRatio(base * BigInt(Math.round(10_000 * multiplier)) * echoPowerUnits(echoes), 100_000_000n);
+export const scaledWithEchoes = (base: bigint, multiplier: number, echoes: Echoes, baseScale = 1n) =>
+  roundRatio(base * BigInt(Math.round(10_000 * multiplier)) * echoPowerUnits(echoes), 100_000_000n * baseScale);
 // Health alone sets encounter difficulty. Keep the defense API for gear and combat stats.
 export function encounterDefense(_index: number, _floor: number, _kind: 'ordinary' | 'guardian' | 'boss') {
   return 1;

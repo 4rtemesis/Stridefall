@@ -1,14 +1,14 @@
 import { roundRatio, accessLevel } from './balance.ts';
 import { allocate, claim, dispatch, refresh, type Trait } from './expeditions';
-import type { FamiliarId } from './familiars';
+import { purchasedBladeRank, type FamiliarId } from './familiars';
 import { canLearn, type Talent } from './talents';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { simulateOffline } from './offline';
-import { convertFragments, portraits, type Portrait, type FragmentTier, equippedBonuses, addFragments, emptyFragments, attributeIds, changeGear, craft, enchantingLevel, markGearSeen, salvageSelected, type SalvageSelection, type CraftTarget, type GearAction } from './equipment';
+import { defaultAutoSalvage, type Rarity, convertFragments, portraits, type Portrait, type FragmentTier, equippedBonuses, addFragments, emptyFragments, attributeIds, changeGear, craft, enchantingLevel, markGearSeen, salvageSelected, type SalvageSelection, type CraftTarget, type GearAction } from './equipment';
 import { colors, emptyDust, newBoard, puzzleMove, puzzleMoves, stepsPerAttempt, type Color } from './runes';
 import type { Wisp } from './wisps';
 import { settleRuneCharge, runeWallet, readAvailableCharge, resetRunSteps, spendCharge, withLedgerTransaction } from '../steps/ledger';
-import { currentEncounter, titanPercent, abilities, upgradeCost, activeSet, allocatePoint, respecAttributes, ascend, catchWisp, combatRageCapacity, assignAbilitySlot, beginNextRun, buyUpgrade, configureAutoCast, levelProgress, migrateCampaign, nextAutoCast, prestigeReward, resolveAttack, serializeCampaign, startCampaign, strike, type Ability, type Attack, type Attribute, type AutoCastMode, type Progress, type Upgrade } from './progression';
+import { currentEncounter, eliteDamagePercent, titanPercent, abilities, upgradeCost, activeSet, allocatePoint, respecAttributes, ascend, catchWisp, combatRageCapacity, assignAbilitySlot, beginNextRun, buyUpgrade, configureAutoCast, levelProgress, migrateCampaign, nextAutoCast, prestigeReward, resolveAttack, serializeCampaign, startCampaign, strike, type Ability, type Attack, type Attribute, type AutoCastMode, type Progress, type Upgrade } from './progression';
 
 export function loadDungeon(provider: string, now = Date.now()) {
   return withLedgerTransaction(async (db) => {
@@ -69,7 +69,7 @@ export function purchaseUpgrade(provider: string, expected: Progress, kind: Upgr
     const previous = kind === 'weapon' ? undefined : expected.familiars[kind.familiar];
     const sameOffer = kind === 'weapon'
       ? current.weaponUpgrades === expected.weaponUpgrades
-      : 'blade' in kind ? !actual?.blade && !previous?.blade && actual?.level === previous?.level
+      : 'blade' in kind ? purchasedBladeRank(actual) === purchasedBladeRank(previous) && actual?.level === previous?.level
       : 'enhancement' in kind
         ? !actual?.enhancements.includes(kind.enhancement)
         : actual?.level === previous?.level;
@@ -152,7 +152,7 @@ export function attack(provider: string, expected: Progress, action: CombatActio
     const charge = await readAvailableCharge(db, provider);
     const unchanged = { progress: current, charge, hits: [], rolls: [], defeated: null, loot: null, damage: 0n, damageDealt: 0n, critical: false, supercrit: false };
     if (current.runNumber !== expected.runNumber || current.offlineSince !== undefined || !isActive()) return unchanged;
-    if ((action === 'bleed' || action === 'bloodFrenzy' || typeof action === 'object') && (current.floorId !== expected.floorId || current.encounterId !== expected.encounterId)) return unchanged;
+    if ((action === 'poison' || action === 'bleed' || action === 'bloodFrenzy' || typeof action === 'object') && (current.floorId !== expected.floorId || current.encounterId !== expected.encounterId)) return unchanged;
 
     const now = Date.now();
     const selected = action === 'autoCast' ? nextAutoCast(current, now) : action;
@@ -164,8 +164,8 @@ export function attack(provider: string, expected: Progress, action: CombatActio
     let extra;
     if (action === 'ultimate' && current.talents?.overflow && first.progress.hp && move.damage > first.damageDealt) {
       const rank = equippedBonuses(current.gear).effects.titan;
-      const carry = roundRatio((move.damage-first.damageDealt) * BigInt(titanPercent(currentEncounter(first.progress).enemy.kind,rank)),
-        BigInt(titanPercent(currentEncounter(current).enemy.kind,rank)));
+      const carry = roundRatio((move.damage-first.damageDealt) * BigInt(titanPercent(currentEncounter(first.progress).enemy.kind,rank) * eliteDamagePercent(first.progress,currentEncounter(first.progress).enemy.kind)),
+        BigInt(titanPercent(currentEncounter(current).enemy.kind,rank) * eliteDamagePercent(current,currentEncounter(current).enemy.kind)));
       extra = strike(first.progress,carry,false,now);
     }
     const result = extra ? {
@@ -217,14 +217,24 @@ export function convertEquipmentFragments(provider: string, tier: FragmentTier, 
   });
 }
 
+export function toggleAutoSalvage(provider: string, option: 'duplicates' | Rarity) {
+  return update(provider, current => {
+    const settings = current.gear.autoSalvage ?? defaultAutoSalvage;
+    const next = option === 'duplicates' ? { ...settings, duplicates: !settings.duplicates } : {
+      ...settings, rarities: settings.rarities.includes(option) ? settings.rarities.filter(r => r !== option) : [...settings.rarities, option],
+    };
+    return { ...current, gear: { ...current.gear, autoSalvage: next } };
+  });
+}
+
 export function craftEquipment(provider: string, target: CraftTarget, revision: number) {
   return withLedgerTransaction(async db => {
     const current = await load(db, provider);
-    if (revision !== (current.gear.forgeRevision ?? 0)) return { progress: current, id: undefined };
+    if (revision !== (current.gear.forgeRevision ?? 0)) return { progress: current, id: undefined, salvaged: undefined };
     const result = craft(current.gear, target);
     const progress = { ...current, gear: result.gear };
-    if (result.id) await save(db, provider, progress);
-    return { progress, id: result.id };
+    if (result.gear !== current.gear) await save(db, provider, progress);
+    return { progress, id: result.id, salvaged: result.salvaged, scraps: result.scraps, fragments: result.fragments };
   });
 }
 

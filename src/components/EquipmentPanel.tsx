@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   Alert,
+  FlatList,
   Modal,
   Pressable,
   ScrollView,
@@ -13,12 +14,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { accessLevel } from '../dungeon/balance';
 import {
   catalogItem,
+  defaultAutoSalvage,
   enchantingLevel,
   equipTarget,
   fragmentRarities,
   gearBalance,
   inventoryItems,
-  itemById,
   rarities,
   rarityColors,
   salvagePreview,
@@ -65,7 +66,7 @@ export function FragmentLine({ fragments }: { fragments: Fragments }) {
 }
 
 export function LootPrompt({ id, open }: { id: string; open: () => void }) {
-  const item = itemById.get(id);
+  const item = catalogItem(id);
   if (!item) return null;
   return (
     <Pressable
@@ -89,6 +90,7 @@ type Props = ForgeActions &
     lastPanel: number;
     remember: (index: number) => void;
     act: (action: GearAction, id: string) => Promise<void>;
+    onAutoSalvage: (option: 'duplicates' | Rarity) => Promise<void>;
     onSalvage: (selection: SalvageSelection) => Promise<void>;
     pick: (id: Portrait) => Promise<void>;
     onRunes: (active: boolean) => void;
@@ -212,9 +214,10 @@ export function EquipmentPanel(props: Props) {
   const [result, reveal] = useState<string>();
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const [gridHeight, setGridHeight] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settings = gear.autoSalvage ?? defaultAutoSalvage;
   const [marked, setMarked] = useState<string[] | null>(null);
-  const [firstIndex, setFirstIndex] = useState(0);
+
   const columns = Math.max(
     2,
     Math.min(
@@ -233,12 +236,6 @@ export function EquipmentPanel(props: Props) {
       ),
     [gear, slot, rarity],
   );
-  const rowsThatFit = (space: number) => Math.max(1, Math.floor((space + 6) / (tileSize + 6)));
-  const needsPages = inventory.length > columns * rowsThatFit(gridHeight);
-  const pageSize = columns * rowsThatFit(gridHeight - (needsPages ? 42 : 0));
-  const anchor = selected ? inventory.findIndex((entry) => entry.id === selected) : firstIndex;
-  const pageCount = Math.max(1, Math.ceil(inventory.length / pageSize));
-  const inventoryPage = Math.max(0, Math.min(pageCount - 1, Math.floor(anchor / pageSize)));
   const salvage = useMemo(() => salvagePreview(gear, marked ? inventory.filter(item=>marked.includes(item.id)) : inventory), [gear, inventory, marked]);
   function mark(item:Item) {
     if (!salvagePreview(gear,[item]).count) return;
@@ -277,7 +274,10 @@ export function EquipmentPanel(props: Props) {
   function inspect(id: string, page: number) {
     if (page === 0) setCharacterItem(id);
     else select(id);
-    if (page === 1) chooseRing(undefined);
+    if (page === 1) {
+      chooseRing(undefined);
+      setSettingsOpen(false);
+    }
 
     open('inspection');
   }
@@ -289,7 +289,7 @@ export function EquipmentPanel(props: Props) {
     open(undefined);
 
     navigate(1);
-    setFirstIndex(0);
+
   }
   function bulk() {
     const scope =
@@ -321,6 +321,7 @@ export function EquipmentPanel(props: Props) {
       <View
         style={[
           styles.sheet,
+          panel === 1 && { maxHeight: '64%' },
           (panel !== 1 || !inspecting) && { position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 5 },
         ]}
       >
@@ -331,7 +332,7 @@ export function EquipmentPanel(props: Props) {
           </View>
         )}
         {!!message && <Text style={ui.down}>{message}</Text>}
-        <View key={focusId ?? sheet}>
+        <ScrollView key={focusId ?? sheet} nestedScrollEnabled style={{ flexGrow: 0, flexShrink: 1 }}>
           {sheet === 'portrait' ? (
             <PortraitChooser
               current={gear.portrait}
@@ -355,7 +356,7 @@ export function EquipmentPanel(props: Props) {
               />
             )
           )}
-        </View>
+        </ScrollView>
         {inspecting && item && target && (
           <ItemActions
             gear={gear}
@@ -477,6 +478,7 @@ export function EquipmentPanel(props: Props) {
                   {slot ? slotNames[slot] + ' · ' : ''}
                   {marked ? salvage.count+' selected' : inventory.length+' stored'}
                 </Text>
+                {!marked && <Button label="Auto-salvage" active={settingsOpen} onPress={() => { dismiss(); setSettingsOpen(!settingsOpen); }} />}
                 {marked && <Button label="Cancel" onPress={()=>setMarked(null)}/>}
                 <Button
                   label={marked ? 'Salvage Selected' : 'Salvage All · ' + salvage.count}
@@ -488,12 +490,22 @@ export function EquipmentPanel(props: Props) {
                 />
               </View>
 
-              <View
-                onLayout={(e) => setGridHeight(e.nativeEvent.layout.height)}
-                style={{ flex: 1, minHeight: 0 }}
-              >
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {inventory.slice(inventoryPage * pageSize, (inventoryPage + 1) * pageSize).map((entry) => (
+              {settingsOpen && <View style={ui.panel}>
+                <Button label={'Duplicates · ' + (settings.duplicates ? 'On' : 'Off')} active={settings.duplicates} disabled={busy}
+                  onPress={() => void commit(() => props.onAutoSalvage('duplicates'))} />
+                <Text style={ui.muted}>Loot rarities to salvage after discovery</Text>
+                <View style={ui.wrap}>{rarities.map(r => (
+                  <Button key={r} label={title(r)} active={settings.rarities.includes(r)} disabled={busy}
+                    onPress={() => void commit(() => props.onAutoSalvage(r))} />
+                ))}</View>
+              </View>}
+              <FlatList
+                key={columns + '-' + (slot ?? '') + '-' + (rarity ?? '')}
+                style={ui.flex} data={inventory} numColumns={columns}
+                keyExtractor={entry => entry.id} nestedScrollEnabled
+                columnWrapperStyle={{ gap: 6 }} contentContainerStyle={{ gap: 6 }}
+                ListEmptyComponent={<Text style={ui.muted}>{slot || rarity ? 'No items match these filters.' : 'Find gear in battle or craft your first item.'}</Text>}
+                renderItem={({ item: entry }) => (
                     <EquipmentTile
                       key={entry.id}
                       size={tileSize}
@@ -504,46 +516,12 @@ export function EquipmentPanel(props: Props) {
                       onLongPress={()=>mark(entry)}
                       onPress={() => {
                         if (marked) { mark(entry); return; }
-                        setFirstIndex(inventory.indexOf(entry));
                         if (selected === entry.id) dismiss();
                         else inspect(entry.id, 1);
                       }}
                     />
-                  ))}
-                </View>
-                {!inventory.length && (
-                  <Text style={ui.muted}>
-                    {slot || rarity
-                      ? 'No items match these filters.'
-                      : 'Find gear in battle or craft your first item.'}
-                  </Text>
                 )}
-                {needsPages && (
-                  <View style={[ui.row, { justifyContent: 'center', marginTop: 'auto' }]}>
-                    <Button
-                      label="‹"
-                      hint="Previous inventory page"
-                      disabled={!inventoryPage}
-                      onPress={() => {
-                        dismiss();
-                        setFirstIndex((inventoryPage - 1) * pageSize);
-                      }}
-                    />
-                    <Text style={ui.muted}>
-                      {inventoryPage + 1} / {pageCount}
-                    </Text>
-                    <Button
-                      label="›"
-                      hint="Next inventory page"
-                      disabled={inventoryPage + 1 >= pageCount}
-                      onPress={() => {
-                        dismiss();
-                        setFirstIndex((inventoryPage + 1) * pageSize);
-                      }}
-                    />
-                  </View>
-                )}
-              </View>
+              />
               {panel === 1 && inspection}
             </View>
             <View {...pageAccessibility(2)} style={{ width: bodyWidth }}>

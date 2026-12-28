@@ -3,7 +3,7 @@ import { Image, Pressable, Text, View } from 'react-native';
 import {
   attributeIds,
   equippedBonuses,
-  itemById,
+  catalogItem,
   portraits,
   setSummary,
   slotNames,
@@ -17,7 +17,7 @@ import {
 import { formatValue } from '../dungeon/format';
 import {
   attributeCap,
-  effectiveAttributes, criticalChance, combatInterval, combatAutoRage, combatRageCapacity, masteryMultiplier, powerMultiplier, attacksPerSecond, rageCapacity,
+  effectiveAttributes, criticalChance, combatInterval, generatedResource, combatAutoRage, combatRageCapacity, masteryMultiplier, powerMultiplier, attacksPerSecond, rageCapacity,
   attributes,
   attributeUnlock,
   levelProgress,
@@ -69,7 +69,7 @@ export function CharacterTab({
       case 'damage': return '+'+formatValue((powerMultiplier(stats.damage)-1)*100)+'% attack damage';
       case 'critical': return formatValue(criticalChance(p,clock))+'% critical chance';
       case 'haste': return (1000/combatInterval(p,clock)).toFixed(2)+' attacks/s (+'+Math.round(100*(attacksPerSecond(stats.haste)/attacksPerSecond(0)-1))+'%)';
-      case 'autoRage': return formatValue(combatAutoRage(p,clock))+' rage per auto';
+      case 'autoRage': return formatValue(generatedResource(combatAutoRage(p,clock),p))+' rage per auto';
       case 'familiarDamage': return '+'+formatValue(familiarDamageBonus(stats.familiarDamage))+'% familiar damage';
       case 'abilityPower': return formatValue(masteryMultiplier(stats.abilityPower))+'× potency · +'+(combatRageCapacity(p,clock)-rageCapacity(0))+' maximum rage';
     }
@@ -79,7 +79,7 @@ export function CharacterTab({
   const portrait = gear.portrait ?? portraits[0];
   function socket(slot: Slot) {
     const id = gear.equipped[slot];
-    const item = id && itemById.get(id);
+    const item = id && catalogItem(id);
     const open = slotUnlocked(gear, slot);
     if (item && open)
       return (

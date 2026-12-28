@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { damageTypes, affinityPercent, regionAffinity, statusImmunities, typedDamage } from '../src/dungeon/affinities.ts';
-import { familiars, weaponBonus } from '../src/dungeon/familiars.ts';
+import { familiars, bladeEffect } from '../src/dungeon/familiars.ts';
 import { collect, changeGear, itemById, items, salvagePreview, salvageSelected } from '../src/dungeon/equipment.ts';
 import { simulateOffline } from '../src/dungeon/offline.ts';
 import { abilityReady, ascend, buyUpgrade, currentEncounter, migrateCampaign, resolveAttack, serializeCampaign, startCampaign, strike, weaponType } from '../src/dungeon/progression.ts';
@@ -38,7 +38,7 @@ test('each recruitment gate is per run, including Max, while discovery survives 
 });
 
 test('weapon switching changes tap, auto and Terminate affinities while Crush, Exploit and familiars keep theirs', () => {
-  const old = {...startCampaign(),dungeonIndex:4,hp:1n,xp:1e8,rage:100,exploitReady:true,
+  const old = {...startCampaign(),dungeonIndex:4,weaponUpgrades:8,hp:1n,xp:1e8,rage:100,exploitReady:true,
     abilitySlots:['execute','crush','exploit','rupture','bloodFrenzy'],
     familiars:{rat:{level:100,enhancements:[],blade:true},golem:{level:100,enhancements:[],blade:true}}};
   const sharp=buyUpgrade(old,{familiar:'rat',equipBlade:true});
@@ -46,13 +46,13 @@ test('weapon switching changes tap, auto and Terminate affinities while Crush, E
   assert.equal(weaponType(restore(sharp)),'sharp');
   assert.equal(weaponType(crushing),'crushing');
   assert.equal(sharp.essence,crushing.essence);
-  assert.equal(weaponBonus(sharp.familiars),weaponBonus(crushing.familiars));
+  assert.equal(bladeEffect(sharp,'golem'),0);
   for (const action of ['normal','auto','execute']) {
-    const a=attack(sharp,action), b=attack(crushing,action);
-    assert.equal(2n*a.damage+BigInt(a.progress.affinityRemainder??0),b.damage/2n);
+    assert.equal(attack(sharp,action).hits[0].affinity,50);
+    assert.equal(attack(crushing,action).hits[0].affinity,200);
   }
   for (const action of ['ultimate','crush','exploit','rupture',{familiarHits:{golem:1,rat:1}}])
-    assert.equal(attack(sharp,action).damage,attack(crushing,action).damage);
+    assert.deepEqual(attack(sharp,action).hits.map(h=>h.affinity),attack(crushing,action).hits.map(h=>h.affinity));
   assert.equal(attack(sharp,'rupture').progress.bleeds.length,0);
   assert.equal(abilityReady(sharp,'bloodFrenzy',0),false);
   const ghoul={...sharp,encounterId:'3'};
@@ -103,7 +103,7 @@ test('boss loot rolls independently, pays boss XP once and previews the next ord
     assert.equal(result.progress.xp,currentEncounter(p).enemy.xp);
     assert.equal(result.progress.essence,1n);
     const repeat=strike(p,1n,false,0,()=>0);
-    assert.equal(repeat.progress.gear.owned[repeat.rolls[0].id].copies,2);
+    assert.equal(repeat.rolls[1].salvaged, repeat.rolls[0].id);
   }
 });
 
@@ -128,7 +128,7 @@ test('version 25 Elemental and its active expedition migrate together and surviv
   const old={...startCampaign(),balanceVersion:25,prestigeBonus:'9007199254740993',dungeonIndex:3,
     talents:{impact:2},familiars:{elemental:pet},expeditions:{serial:1,refill:[],offers:[],jobs:[{team:['elemental','rat']}],roster:{elemental:training}}};
   const p=restore(old);
-  assert.deepEqual(p.familiars,{fae:pet});
+  assert.deepEqual(p.familiars,{fae:{...pet,bladeRank:1}});
   assert.deepEqual(p.expeditions.roster,{fae:training});
   assert.deepEqual(p.expeditions.jobs[0].team,['fae','rat']);
   assert.equal(p.equippedBlade,'fae');

@@ -148,7 +148,7 @@ test('rebirth keeps jobs and training, locks combat purchases, and frees a retur
   const reset = roundtrip(ascend(sent));
   assert.deepEqual(reset.familiars, {});
   assert.equal(dispatch(reset, other.id, ['rat'], end), reset);
-  const unlocked = buyUpgrade({ ...reset, essence: 110n }, { familiar: 'rat', quantity: 1 });
+  const unlocked = buyUpgrade({ ...reset, essence: 200n }, { familiar: 'rat', quantity: 1 });
   assert.equal(dispatch(unlocked, other.id, ['rat'], end - 1), unlocked);
   assert.ok(away(unlocked.expeditions, 'rat', end - 1));
   const again = dispatch(unlocked, other.id, ['rat'], end);
@@ -164,7 +164,7 @@ test('Proficiency leaves unlock, level and enhancement costs unchanged', () => {
   const rat = familiars[0],
     p = fresh();
   p.expeditions.roster.rat = award(undefined, 9999999);
-  assert.equal(familiarOffer(rat, 0, 1, 100n, 20).cost, 100n);
+  assert.equal(familiarOffer(rat, 0, 1, 200n, 20).cost, 200n);
   assert.equal(familiarOffer(rat, 0, 10, 100n, 20).cost, rat.totals[10]);
   const offer = familiarOffer(rat, 1, 10, 99999n, 20);
   assert.equal(familiarOffer(rat, 1, 'max', offer.cost - 1n, 20).count, 8);

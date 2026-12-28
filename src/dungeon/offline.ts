@@ -1,9 +1,9 @@
 import { stillnessDelay } from './runes.ts';
-import { combatBalance, exactEchoes, type Echoes } from './balance.ts';
-import { emptyFragments, fragmentRarities, type Fragments, equippedBonuses, setBalance } from './equipment.ts';
-import { familiars, type FamiliarHits } from './familiars.ts';
+import { combatBalance, roundRatio, exactEchoes, type Echoes } from './balance.ts';
+import { catalogItem, gearBalance, emptyFragments, fragmentRarities, type Fragments, equippedBonuses, setBalance } from './equipment.ts';
+import { bladeEffect, familiars, type FamiliarHits } from './familiars.ts';
 import {
-  beginNextRun, perkRank, familiarHitDamage, familiarUnit, currentEncounter, abilities, activeSet, autoAttackInterval, combatAutoRage, combatRageCapacity, criticalChance, critOdds, effectiveAttributes, levelProgress,
+  addPoison, poisonChance, poisonRules, beginNextRun, perkRank, familiarHitDamage, familiarUnit, currentEncounter, abilities, activeSet, combatInterval, generatedResource, combatAutoRage, combatRageCapacity, criticalChance, critOdds, levelProgress,
   resolveAttack, strike, type Attack, type Progress,
 } from './progression.ts';
 
@@ -22,6 +22,9 @@ export type OfflineSummary = {
   fragments: Fragments;
   equipment: number;
   duplicates: number;
+  autoSalvaged: number;
+  salvageScraps: number;
+  salvageFragments: Fragments;
   prestige: Echoes;
 };
 
@@ -56,6 +59,46 @@ function criticalHits(count: number, chance: number, random: () => number): numb
     : middle + criticalHits(count - middle, (chance - split) / (1 - split), random);
 }
 
+// Geometric waiting time lets a batch skip swings that did not apply poison.
+function failuresBeforeProc(chance: number, random: () => number) {
+  if (chance >= 1) return 0;
+  if (chance <= 0) return Infinity;
+  return Math.floor(Math.log1p(-random()) / Math.log1p(-chance));
+}
+
+// For uninterrupted guaranteed poison, per-tick damage is an arithmetic sequence
+// within each clock phase. A whole absence can be summed without replaying its ticks.
+function steadyPoison(p: Progress, now: number, nextAuto: number, interval: number, chance: number) {
+  const poison = p.poison;
+  if (!poison || !Number.isInteger(chance) || chance < 1 || interval >= poisonRules.duration ||
+      !Number.isInteger(interval) || nextAuto >= poison.until) return;
+  const { rings, effects } = equippedBonuses(p.gear);
+  if (p.sunder || effects.titan || effects.stillness || rings.has('dawn') || rings.has('hunter') || rings.has('hemorrhage')) return;
+  let a = interval, b = poisonRules.interval;
+  while (b) [a,b] = [b,a % b];
+  // A hundred equal increments preserve the rounding phase at any integer percentage.
+  const period = interval / a * 100;
+  if (period > 400) return;
+  const increment = addPoison({...p,poison:undefined},chance,now).poison!.base;
+  const count = (until: number) => Math.max(0, Math.floor((until-poison.nextTick)/poisonRules.interval)+1);
+  const {nextTick,base} = poison;
+  const prefix = [0n];
+  const percent = BigInt(poisonRules.percent);
+  const stride = increment * BigInt(period*poisonRules.interval/interval) * percent / 100n;
+  function damage(until: number) {
+    const n = count(until);
+    for (let i = prefix.length-1; i < Math.min(n,period); i++) {
+      const time = nextTick + i*poisonRules.interval;
+      const priorAutos = Math.max(0,Math.ceil((time-nextAuto)/interval));
+      prefix.push(prefix[i] + roundRatio((base + increment*BigInt(priorAutos))*percent,100n));
+    }
+    const cycles = BigInt(Math.floor(n/period)), remainder = n%period;
+    return cycles*(prefix[period] ?? 0n) + BigInt(period)*cycles*(cycles-1n)/2n*stride +
+      prefix[remainder] + BigInt(remainder)*cycles*stride;
+  }
+  return {count,damage};
+}
+
 export function simulateOffline(
   initial: Progress, start: number, end: number, random = Math.random,
   onDefeat?: (kind: 'ordinary' | 'guardian' | 'boss', time: number, state: Progress) => void,
@@ -64,15 +107,15 @@ export function simulateOffline(
   let progress = end > start && (initial.bleeds.length || initial.rageSurge) ? { ...initial, bleeds: [], rageSurge: null } : initial;
   if (!progress.hp && end > start) progress = beginNextRun(progress);
   const elapsed = Math.max(0, end - start);
-  const summary: OfflineSummary = { elapsed, fighting: 0, essence: 0n, xp: 0, enemies: 0, levels: 0, floors: 0, floorCleared: false, scraps: 0, fragments: emptyFragments(), equipment: 0, duplicates: 0, prestige: 0 };
+  const summary: OfflineSummary = { elapsed, fighting: 0, essence: 0n, xp: 0, enemies: 0, levels: 0, floors: 0, floorCleared: false, scraps: 0, fragments: emptyFragments(), equipment: 0, duplicates: 0, autoSalvaged: 0, salvageScraps: 0, salvageFragments: emptyFragments(), prestige: 0 };
   const rings = equippedBonuses(initial.gear).rings;
-  const interval = autoAttackInterval(effectiveAttributes(initial, end).haste);
+  const interval = combatInterval(initial, end);
   // Integrate fractional attack progress across independent temporary Haste expirations.
   const boundaries = [...new Set([initial.wisps.attributes,initial.expeditionBuffs?.enlightenment]
     .filter((x): x is number => !!x && x > start && x <= end))].sort((a,b)=>a-b);
   let last = 0, elapsedActive = 0;
   const segments = [...boundaries,Infinity].map(until=>{
-    const speed = interval / autoAttackInterval(effectiveAttributes(initial,start+last).haste);
+    const speed = interval / combatInterval(initial, start+last);
     const segment = {last,elapsedActive,speed,until:until-start};
     elapsedActive += (segment.until-last)*speed;
     last=segment.until;
@@ -113,7 +156,13 @@ export function simulateOffline(
       }
       onDefeat?.(result.defeated.kind, time, result.progress);
       for (const loot of result.rolls ?? []) {
-        summary.equipment += Number(Boolean(loot.id || loot.duplicate));
+        summary.equipment += Number(Boolean(loot.id || loot.salvaged));
+        if (loot.salvaged) {
+          summary.autoSalvaged++;
+          summary.salvageScraps += loot.salvageScraps ?? 0;
+          const rarity = catalogItem(loot.salvaged)?.rarity;
+          if (rarity && rarity !== 'common') summary.salvageFragments[rarity] += gearBalance.salvageFragments;
+        }
         summary.duplicates += Number(Boolean(loot.duplicate));
       }
       if (result.defeated.kind !== 'ordinary') {
@@ -125,7 +174,8 @@ export function simulateOffline(
 
   while (progress.hp && elapsed > 0) {
     const nextAuto = eventTime((autoHits + 1) * interval);
-    const time = Math.min(nextAuto,
+    const poisonEvent = progress.poison ? Math.max(0, Math.min(progress.poison.nextTick, progress.poison.until) - start) : Infinity;
+    const time = Math.min(nextAuto, poisonEvent,
       ...attackers.map(attacker => (attacker.hits + 1) * attacker.period));
     if (time > elapsed) {
       summary.fighting = elapsed;
@@ -135,9 +185,16 @@ export function simulateOffline(
     // Jump across static stretches using the maximum possible damage to ensure
     // that a batch can never kill or cross an encounter boundary.
     const now = start + time;
+    if (time === poisonEvent) {
+      apply('poison', now);
+      summary.fighting = time;
+      continue;
+    }
     const capacity = combatRageCapacity(progress, now);
     if (progress.rage > capacity) progress = { ...progress, rage: capacity };
-    let staticUntil = Infinity;
+    const chance = poisonChance(progress);
+    const steady = steadyPoison(progress, now, start+nextAuto, combatInterval(progress,now), chance);
+    let staticUntil = steady ? Infinity : poisonEvent;
     for (const expires of [progress.enrageUntil, progress.keenEdgeUntil, progress.sunder?.until ?? 0, progress.wisps.attributes ?? 0, ...Object.values(progress.expeditionBuffs ?? {})]) {
       if (expires > now) staticUntil = Math.min(staticUntil, expires - start);
     }
@@ -149,6 +206,8 @@ export function simulateOffline(
     const stableSet = !set || ['assassin', 'bloodreaver', 'commander', 'berserker', 'beastmaster',
       'spellblade', 'spellweaver', 'channeler', 'overlord'].includes(set)
       || (progress.rage >= capacity && ['ravager', 'soulbinder'].includes(set));
+    // Resource-dependent hits become constant at full resource. Batch familiar hits between autos while filling.
+    if (bladeEffect(progress, 'demon') && progress.rage < capacity) staticUntil = Math.min(staticUntil,nextAuto);
     if (stableSet && staticUntil - time > 1) {
       const halfRemainder = BigInt(progress.affinityRemainder ?? 0);
       function autoUnits(roll:number) {
@@ -156,11 +215,16 @@ export function simulateOffline(
         return 2n * hit.damage + BigInt(hit.progress.affinityRemainder ?? 0) - halfRemainder;
       }
       const normalUnits = autoUnits(1), criticalUnits = autoUnits(0);
+      const firstProc = chance ? failuresBeforeProc(Math.min(1,chance),random) : Infinity;
+      if (!progress.poison && Number.isFinite(firstProc)) {
+        const firstTime = eventTime((autoHits + firstProc + 1) * interval);
+        staticUntil = Math.min(staticUntil, firstTime + poisonRules.interval);
+      }
       const familiarDamage = attackers.map(({ familiar }) => familiarHitDamage(progress, familiar, now));
       const countAt = (until: number, period: number) => Math.floor(activeTime(until) / period);
       const maxDamage = (until: number) => {
         const taps = countAt(until, interval) - autoHits;
-        return (criticalUnits * BigInt(taps) + halfRemainder) / 2n + attackers.reduce((total, attacker, index) =>
+        return (steady?.damage(start+until) ?? 0n) + (criticalUnits * BigInt(taps) + halfRemainder) / 2n + attackers.reduce((total, attacker, index) =>
           total + familiarDamage[index] * BigInt(Math.floor(until / attacker.period) - attacker.hits), BigInt(progress.familiarRemainder??0)) / familiarUnit;
       };
       let low = Math.ceil(time) - 1;
@@ -185,6 +249,25 @@ export function simulateOffline(
         const crits = any === 1 ? taps : highHits;
         const autoHalf = normalUnits * BigInt(taps - highHits) + criticalUnits * BigInt(highHits) + halfRemainder;
         let damage = autoHalf / 2n;
+        if (firstProc < taps) {
+          const guaranteed = Math.floor(chance);
+          const partial = chance - guaranteed;
+          const firstTime = start + eventTime((autoHits + firstProc + 1) * interval);
+          let last = taps - 1;
+          let stacks = guaranteed * taps;
+          if (guaranteed) {
+            stacks += criticalHits(taps, partial, random);
+          } else {
+            // Condition on the known first success, then sample the last and the interior separately.
+            last = Math.max(firstProc, last - failuresBeforeProc(partial, random));
+            stacks = last === firstProc ? 1 : 2 + criticalHits(last - firstProc - 1, partial, random);
+          }
+          progress = addPoison(progress, stacks, firstTime, start + eventTime((autoHits + last + 1) * interval));
+        }
+        if (steady && progress.poison) {
+          const ticks = steady.count(start+low);
+          progress = {...progress,poison:{...progress.poison,nextTick:progress.poison.nextTick+ticks*poisonRules.interval}};
+        }
         autoHits += taps;
         let petUnits=BigInt(progress.familiarRemainder??0);
         attackers.forEach((attacker, index) => {
@@ -192,9 +275,9 @@ export function simulateOffline(
           petUnits += BigInt(hits) * familiarDamage[index];
           attacker.hits += hits;
         });
-        damage+=petUnits/familiarUnit;
+        damage += petUnits/familiarUnit + (steady?.damage(start+low) ?? 0n);
         const batch = offlineStrike({
-          ...progress, ...(autoHalf % 2n || halfRemainder ? {affinityRemainder:Number(autoHalf % 2n)} : {}), ...(petUnits || progress.familiarRemainder ? {familiarRemainder:Number(petUnits%familiarUnit)} : {}), rage: Math.min(capacity, progress.rage + taps * combatAutoRage(progress, now) + ((Number(perkRank(progress,'critical',now) >= 50) + Number(rings.has('well'))) * crits * 3)),
+          ...progress, ...(autoHalf % 2n || halfRemainder ? {affinityRemainder:Number(autoHalf % 2n)} : {}), ...(petUnits || progress.familiarRemainder ? {familiarRemainder:Number(petUnits%familiarUnit)} : {}), rage: Math.min(capacity, progress.rage + generatedResource(taps * combatAutoRage(progress, now) + ((Number(perkRank(progress,'critical',now) >= 50) + Number(rings.has('well'))) * crits * 3),progress)),
           exploitReady: progress.exploitReady || (crits > 0 && levelProgress(progress.xp).level >= abilities.exploit.level),
         }, damage, start + low);
         // Simulation telemetry only. Attribute a mixed batch by its pre-rounding damage shares.

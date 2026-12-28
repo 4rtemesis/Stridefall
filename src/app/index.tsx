@@ -7,17 +7,17 @@ import { Alert, Animated, AppState, BackHandler, Easing, Image, Modal, Platform,
 import { openHealthConnectSettings } from 'react-native-health-connect';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { dpsWindowSeconds, readDps, type DamageSample } from '../dungeon/damageWindow';
-import { advanceFamiliarAttacks, bladeNames, bladeBonus, weaponBonus, familiars, familiarLevelCap, familiarOffer, type Familiar, type FamiliarHits, type FamiliarId, type FamiliarProgress, type PurchaseQuantity } from '../dungeon/familiars';
+import { advanceFamiliarAttacks, bladeNames, describeBlade, nextBlade, purchasedBladeRank, familiars, familiarLevelCap, familiarOffer, type Familiar, type FamiliarHits, type FamiliarId, type FamiliarProgress, type PurchaseQuantity } from '../dungeon/familiars';
 import { formatDuration, formatFamiliarCost, formatShopCost, formatValue } from '../dungeon/format';
 import type { OfflineSummary } from '../dungeon/offline';
 import { recipes, comboWindow, stepsPerAttempt } from '../dungeon/runes';
 import { CharacterPortrait } from '../components/ArmoryKit';
 import { EquipmentPanel, FragmentLine, LootPrompt } from '../components/EquipmentPanel';
-import { equippedBonuses, fragmentRarities, title, enchantingLevel, type CraftTarget, type GearAction, type SalvageSelection } from '../dungeon/equipment';
+import { catalogItem, equippedBonuses, fragmentRarities, title, enchantingLevel, type CraftTarget, type GearAction, type SalvageSelection } from '../dungeon/equipment';
 import { attributeBonus, rollWisp, wispBalance, wispDelay, wisps, type Wisp } from '../dungeon/wisps';
-import { accessLevel, addEchoes, autoCastLevel, familiarEconomy, echoPowerUnits, legacyThresholds, type Echoes, prestigeLevel, prestigeThreshold, prestigeBalance, stepsPerCharge, ultimateWallet } from '../dungeon/balance';
-import { attributeUnlock, weaponType, criticalMultiplier, abilities, abilityBuffEndsAt, abilityCost, abilityDescription, activeSet, beastmasterActive, combatInterval, combatRageCapacity, abilityOptions, abilityReady, familiarCombatStats, attackDamage, autoCastSlots, currentEncounter, resolveAttack, levelProgress, nextAutoCast, pendingPoints, rageCapacity, upgradeCost, type Ability, type Attribute, type AutoCastMode, type DamageHit, type Progress, type Upgrade } from '../dungeon/progression';
-import { expeditionAction, learnTalent, type ExpeditionAction, startPuzzle, moveRune, transmute, acknowledgeTutorial, acknowledgeEquipment, attack, collectWisp, convertEquipmentFragments, selectPortrait, craftEquipment, salvageEquipment, dismissAbility, equipmentAction, loadDungeon, pauseDungeon, prestigeDungeon, purchaseUpgrade, replayDungeon, resetAttributes, resetDungeon, setFamiliarQuantity, setAbilitySlot, setAutoCast, spendAttribute, type CombatAction } from '../dungeon/save';
+import { accessLevel, addEchoes, autoCastLevel, echoPowerUnits, legacyThresholds, type Echoes, prestigeLevel, nextPrestigeMilestone, prestigeBalance, stepsPerCharge, ultimateWallet } from '../dungeon/balance';
+import { weaponHitPreview, autoHitDps, attributeUnlock, weaponType, criticalMultiplier, abilities, abilityBuffEndsAt, abilityCost, abilityDescription, activeSet, beastmasterActive, combatInterval, combatRageCapacity, abilityOptions, abilityReady, familiarCombatStats, attackDamage, autoCastSlots, currentEncounter, resolveAttack, levelProgress, nextAutoCast, pendingPoints, rageCapacity, upgradeCost, type Ability, type Attribute, type AutoCastMode, type DamageHit, type Progress, type Upgrade } from '../dungeon/progression';
+import { expeditionAction, learnTalent, type ExpeditionAction, startPuzzle, moveRune, transmute, acknowledgeTutorial, acknowledgeEquipment, attack, collectWisp, convertEquipmentFragments, selectPortrait, toggleAutoSalvage, craftEquipment, salvageEquipment, dismissAbility, equipmentAction, loadDungeon, pauseDungeon, prestigeDungeon, purchaseUpgrade, replayDungeon, resetAttributes, resetDungeon, setFamiliarQuantity, setAbilitySlot, setAutoCast, spendAttribute, type CombatAction } from '../dungeon/save';
 import { healthConnect } from '../steps/healthConnect';
 import { createMockStepProvider } from '../steps/mock';
 import { getRuneCharge, getLifetimeSteps } from '../steps/ledger';
@@ -122,10 +122,7 @@ const splashes = {
 };
 
 function hitPosition(source: DamageHit['source']) {
-  if (source === 'character') return { x: 50, y: 0 };
-  if (source === 'bleed') return { x: 50, y: 26 };
-  const index = familiars.findIndex(familiar => familiar.id === source);
-  return { x: (index < 4 ? 12 : 70) + index % 2 * 18, y: index % 4 < 2 ? 0 : 26 };
+  return { x: 50, y: source === 'poison' || source === 'bleed' ? 26 : 0 };
 }
 const rewardDuration = 3000;
 const roadmap = [
@@ -148,7 +145,7 @@ function LegacyOverview({ progress }: { progress: Progress }) {
   const { prestigeBonus: bank, pendingPrestige: potential, gear } = progress;
   const after = addEchoes(bank, potential);
   const level = prestigeLevel(bank);
-  const next = prestigeThreshold(level + 1);
+  const milestone = nextPrestigeMilestone(after);
   return <>
     {!progress.prestigeUnlocked && <Text style={styles.stat}>
       Locked · Earn {prestigeBalance.rebirthUnlock} potential Echoes in one run to unlock Rebirth permanently.
@@ -158,10 +155,10 @@ function LegacyOverview({ progress }: { progress: Progress }) {
     <Text style={styles.stat}>After Rebirth · {formatValue(after)} Echoes · {echoMultiplier(after)} damage</Text>
     <Text style={styles.enemy}>{echoMultiplier(after, bank)} current damage</Text>
     <Text style={styles.stat}>Legacy {level} → {prestigeLevel(after)} after Rebirth</Text>
-    {next !== undefined ? <>
-      <Text style={styles.label}>Legacy {level + 1} · {BigInt(bank).toLocaleString()} / {BigInt(next).toLocaleString()} banked · {formatValue(BigInt(next) - BigInt(bank))} to go</Text>
+    {milestone ? <>
+      <Text style={styles.label}>Legacy {milestone.level} · {BigInt(after).toLocaleString()} / {BigInt(milestone.next).toLocaleString()} projected · {formatValue(milestone.remaining)} to go</Text>
       <View style={styles.xpTrack}>
-        <View style={[styles.xpFill, { width: `${Number(BigInt(bank) * 10000n / BigInt(next)) / 100}%` }]} />
+        <View style={[styles.xpFill, { width: `${milestone.percent}%` }]} />
       </View>
     </> : <Text style={styles.label}>Highest Legacy level reached. Echoes still increase damage.</Text>}
     {(accessLevel(gear) > level || (gear.legacyRing && level < 3)) && <Text style={styles.label}>
@@ -372,13 +369,15 @@ export default function DungeonScreen() {
           flashImpact(familiarImpacts[familiar.index]);
         }
         if (action === 'auto') flashImpact(autoImpact);
-        const incoming = result.hits.map(hit => ({ ...hit, id: ++feedbackId.current, expires: time + damageDuration }));
-        setDamageShown(previous => [
-          ...previous.filter(old => old.expires > time && !incoming.some(hit => hit.source === old.source && hit.tier === old.tier)),
-          ...incoming,
-        ]);
-        clearTimeout(damageTimer.current);
-        damageTimer.current = setTimeout(() => setDamageShown([]), damageDuration);
+        const incoming = result.hits.filter(hit => hit.source === 'character' || hit.source === 'bleed' || hit.source === 'poison').map(hit => ({ ...hit, id: ++feedbackId.current, expires: time + damageDuration }));
+        if (incoming.length) {
+          setDamageShown(previous => [
+            ...previous.filter(old => old.expires > time && !incoming.some(hit => hit.source === old.source && hit.tier === old.tier)),
+            ...incoming,
+          ]);
+          clearTimeout(damageTimer.current);
+          damageTimer.current = setTimeout(() => setDamageShown([]), damageDuration);
+        }
       }
       const newItems = result.rolls?.flatMap(loot=>loot.id ? [loot.id] : []) ?? [];
       if (newItems.length) setLootQueue(queue=>[...new Set([...queue,...newItems])]);
@@ -437,7 +436,11 @@ export default function DungeonScreen() {
     try {
       const result = await craftEquipment(provider.id, target, revision);
       setProgress(result.progress);
-      if (!result.id) setGearError('Crafting unavailable. Check the updated inventory and balances.');
+      if (result.salvaged) {
+        const materials = [result.scraps + ' scraps', ...fragmentRarities.flatMap(r =>
+          result.fragments?.[r] ? [result.fragments[r] + ' ' + r + ' fragments'] : [])];
+        Alert.alert('Crafted item auto-salvaged', catalogItem(result.salvaged)?.name + '\nRecovered ' + materials.join(' + '));
+      } else if (!result.id) setGearError('Crafting unavailable. Check the updated inventory and balances.');
       return result.id;
     } catch {
       setGearError('Could not craft equipment.');
@@ -738,7 +741,8 @@ export default function DungeonScreen() {
     const state = progress.familiars[familiar.id];
     if (!state?.level && familiar.index > progress.dungeonIndex) return false;
     const offer = familiarOffer(familiar, state?.level ?? 0, 1, progress.essence,progress.expeditions?.roster[familiar.id]?.rank);
-    if (state && state.level >= familiarEconomy.bladeLevel && !state.blade && progress.essence >= familiar.bladeCost) return true;
+    const blade = nextBlade(familiar, state);
+    if (blade?.unlocked && progress.essence >= blade.cost) return true;
     return (offer.count > 0 && offer.cost <= progress.essence) || familiar.enhancements.some(({ level, cost }) =>
       !!state && state.level >= level && !state.enhancements.includes(level) && cost <= progress.essence);
   }));
@@ -814,7 +818,10 @@ export default function DungeonScreen() {
                 offlineCombat.scraps ? `+${offlineCombat.scraps} scraps` : '',
                 offlineCombat.equipment ? `${offlineCombat.equipment} gear found` : '',
                 ...fragmentRarities.map(r => offlineCombat.fragments[r] ? '+' + offlineCombat.fragments[r] + ' ' + title(r) + ' fragments' : ''),
-                offlineCombat.duplicates ? `${offlineCombat.duplicates} duplicates salvaged` : '',
+                offlineCombat.autoSalvaged ? `${offlineCombat.autoSalvaged} auto-salvaged (${[
+                  offlineCombat.salvageScraps + ' scraps',
+                  ...fragmentRarities.flatMap(r => offlineCombat.salvageFragments[r] ? [offlineCombat.salvageFragments[r] + ' ' + r + ' fragments'] : []),
+                ].join(', ')})` : '',
                 offlineCombat.prestige ? `+${formatValue(offlineCombat.prestige)} pending Echoes` : '',
               ].filter(Boolean).join(' / ')}</Text>}
 
@@ -851,7 +858,10 @@ export default function DungeonScreen() {
       {progress && canTravel && tripsOpen && <Expeditions p={progress} now={clock} act={tripAction} error={tripError} close={()=>setTripsOpen(false)}/>}
       {progress && equipmentOpen && <EquipmentPanel lastPanel={lastPanel} remember={setLastPanel} runes={{units:runeChargeUnits,start: async () => { const next = await startPuzzle(provider.id, progress.gear.sequence); setProgress(next); if (next.gear.sequence > progress.gear.sequence) setRuneChargeUnits(value => Math.max(0, value - stepsPerAttempt)); await synchronize(); },
         move: async (a,b) => { const puzzle = progress.gear.puzzle; if (puzzle) setProgress(await moveRune(provider.id, puzzle.id, puzzle.moves, a,b)); },
-        exchange: async (from,to) => setProgress(await transmute(provider.id, from,to))}} onSalvage={handleSalvage} initialItem={inspectionId} onRunes={openRunes}
+        exchange: async (from,to) => setProgress(await transmute(provider.id, from,to))}} onAutoSalvage={async option => {
+          try { setProgress(await toggleAutoSalvage(provider.id, option)); setGearError(''); }
+          catch { setGearError('Could not save auto-salvage settings.'); }
+        }} onSalvage={handleSalvage} initialItem={inspectionId} onRunes={openRunes}
         p={progress} clock={clock} attributeError={attributeError}
         allocate={allocate} reset={() => confirmRespec(progress)}
         pick={async id => {
@@ -867,6 +877,7 @@ export default function DungeonScreen() {
             if ((next.gear.forgeRevision ?? 0) === revision) setGearError('Conversion unavailable. Check your balances.');
           } catch { setGearError('Could not convert fragments.'); }
         }} message={gearError} act={handleGear} onCraft={handleCraft} close={closeEquipment} />}
+      <EffectTicks active={battling} nextTick={progress?.poison ? Math.min(progress.poison.nextTick, progress.poison.until) : Infinity} run={run} onTick={() => fight('poison')} />
       <EffectTicks active={battling} nextTick={bleedTick} run={run} onTick={() => fight('bleed')} />
       <EffectTicks active={battling} nextTick={rageTick} run={run} onTick={() => fight('rageTick')} />
       <Pressable
@@ -918,7 +929,7 @@ export default function DungeonScreen() {
                 </View>
               </Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel="Open stats" onPress={openStats} style={styles.combatStats}>
-                <Text style={styles.stat} accessibilityLabel={`Tap damage ${formatValue(attackDamage(progress, clock))}`}>{'\u{1F5E1}\uFE0E'} {formatValue(attackDamage(progress, clock))}</Text>
+                <Text style={styles.stat} accessibilityLabel={`Tap damage ${formatValue(weaponHitPreview(progress, 'normal', clock))}`}>{'\u{1F5E1}\uFE0E'} {formatValue(weaponHitPreview(progress, 'normal', clock))}</Text>
                 <Text style={styles.stat} accessibilityLabel={`DPS ${formatValue(dps)}`} accessibilityHint={`Average damage over ${dpsWindowSeconds} seconds`}>{'\u2694\uFE0E'} {formatValue(dps)}</Text>
                 <Animated.Text numberOfLines={1} style={[styles.essenceTotal,{transform:[{scale:siphon.interpolate({inputRange:[0,.7,.85,1],outputRange:[1,1,1.08,1]})}]}]} accessibilityLabel={`Essence ${formatValue(progress.essence)}`}>✦ {formatValue(progress.essence)}</Animated.Text>
               </Pressable>
@@ -978,8 +989,9 @@ export default function DungeonScreen() {
                         <View style={styles.healthTrack}>
                           <View style={[styles.healthFill, { width: `${Number(progress.hp * 10000n / encounter.enemy.hp) / 100}%` }]} />
                         </View>
-                        {(progress.bleeds.length > 0 || sunderSeconds > 0) && (
+                        {(progress.poison || progress.bleeds.length > 0 || sunderSeconds > 0) && (
                           <View style={styles.enemyEffects}>
+                            {progress.poison && <Text style={styles.sunderEffect}>Poison ×{progress.poison.stacks}</Text>}
                             {progress.bleeds.length > 0 && (
                               <Text accessibilityLabel={`Bleeding, ${progress.bleeds.length} stacks`} style={styles.bloodDrop}>
                                 {'\u{1FA78}'}{progress.bleeds.length > 1 ? ` ${progress.bleeds.length}` : ''}
@@ -1115,7 +1127,7 @@ export default function DungeonScreen() {
         {progress && abilitiesOpen && (
           <View style={styles.shopOverlay}>
             <Pressable accessibilityRole="button" accessibilityLabel="Close abilities" style={StyleSheet.absoluteFill} onPress={() => setAbilitiesOpen(false)} />
-            <View style={[styles.abilitiesPopup, { top: battleArea.y, height: battleArea.height + 10 }]}>
+            <View style={[styles.combatPopup, { left: 14 }, { top: battleArea.y, height: battleArea.height + 10 }]}>
               <View style={styles.row}>
                 {progress.abilitySlots.map((ability, slot) => {
                   const mode = !!unlockedSlots && progress.autoCastBySlot[slot];
@@ -1176,7 +1188,7 @@ export default function DungeonScreen() {
         {progress && shopOpen && (
           <View style={styles.shopOverlay}>
             <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Close upgrades" onPress={() => setShopOpen(false)} />
-            <View style={[styles.shop, { top: battleArea.y, height: battleArea.height + 10 }]}>
+            <View style={[styles.combatPopup, styles.shop, { top: battleArea.y, height: battleArea.height + 10 }]}>
               <View style={styles.quantityBar} accessibilityLabel="Familiar purchase quantity">
                 {familiarQuantities.map(option => (
                   <Pressable
@@ -1201,9 +1213,9 @@ export default function DungeonScreen() {
                       onPress={() => setWeaponDetailsOpen(!weaponDetailsOpen)}
                       style={styles.familiarDetailsButton}
                     >
-                      <Text style={styles.stat}>{'\u2694'} Infusion {familiars.some(f=>(progress.familiars[f.id]?.level ?? 0)>=familiarEconomy.bladeLevel && !progress.familiars[f.id]?.blade) ? ' · Blade available' : ''} {weaponDetailsOpen ? '\u25b4' : '\u25be'}</Text>
+                      <Text style={styles.stat}>{'\u2694'} Infusion {familiars.some(f => nextBlade(f, progress.familiars[f.id])?.unlocked) ? ' · Blade available' : ''} {weaponDetailsOpen ? '\u25b4' : '\u25be'}</Text>
                       <Text style={styles.label}>Lv. {progress.weaponUpgrades}</Text>
-                      <Text style={styles.label}>{formatValue(resolveAttack(progress,'normal',0,clock,()=>1)?.damage ?? 0n)} {title(weaponType(progress))}</Text>
+                      <Text style={styles.label}>{formatValue(weaponHitPreview(progress,'normal',clock))} {title(weaponType(progress))}</Text>
                     </Pressable>
                     <View style={styles.familiarBuy}>
                       <Action dense title={`${formatShopCost(weaponCost)} ✦`}
@@ -1213,24 +1225,27 @@ export default function DungeonScreen() {
                   </View>
                   {weaponDetailsOpen && (
                     <View style={styles.familiarDetails}>
-                      {weaponBonus(progress.familiars) > 0 && <Text style={styles.stat}>Familiar blades · +{formatValue(weaponBonus(progress.familiars))} base damage</Text>}
-                      {familiars.map(({ id, name, bladeCost, damageType }) => {
+                      <Text style={styles.stat}>Auto hit DPS {formatValue(autoHitDps(progress,clock))}</Text>
+                      {familiars.map(familiar => {
+                        const { id, damageType } = familiar;
                         const state = progress.familiars[id];
-                        const unlocked = (state?.level ?? 0) >= familiarEconomy.bladeLevel;
+                        const rank = purchasedBladeRank(state);
+                        const offer = nextBlade(familiar, state);
                         const affinity = affinityPercent(regionAffinity(currentEncounter(progress).dungeon.id),damageType);
                         return <View key={id} style={styles.familiarShopRow}>
-                          <Text style={[styles.label, styles.enhancementName]}>{bladeNames[id]}{'\n'}
-                            {title(damageType)} · {affinity}% · {state?.blade ? '+' + formatValue(bladeBonus(id,state)) + ' base' : '+' + formatValue(familiarEconomy.base[id].bladePerLevel) + ' base per level'}
-                            {!unlocked && !state?.blade && ' · '+name+' Lv. 100'}
+                          <Text style={[styles.label, styles.enhancementName]}>{familiar.glyph} {bladeNames[id]}{'\n'}
+                            {affinity > 100 ? '↑ ' : affinity < 100 ? '↓ ' : ''}{damageTypes[damageType][1]} {title(damageType)} · Rank {rank}{'\n'}
+                            {describeBlade(id, rank)}
+                            {offer && '\n' + familiar.name + ' Lv. ' + offer.level + ' · ' + formatFamiliarCost(offer.cost) + ' Essence'}
                           </Text>
-                          {state?.blade && <Action compact title={progress.equippedBlade===id?'Equipped':'Equip'} disabled={progress.equippedBlade===id} onPress={()=>void upgrade({familiar:id,equipBlade:true})}/>}
-                          {unlocked && !state?.blade && <Action compact title={`${formatFamiliarCost(bladeCost)} ✦`}
-                            accessibilityLabel={`Buy ${bladeNames[id]} for ${formatFamiliarCost(bladeCost)} Essence`}
-                            disabled={progress.essence < bladeCost}
-                            onPress={() => void upgrade({ familiar: id, blade: true })} />}
+                          <View style={styles.familiarBuy}>
+                            {rank > 0 && <Action compact title={progress.equippedBlade === id ? 'Unequip' : 'Equip'} onPress={() => void upgrade({familiar:id,equipBlade:progress.equippedBlade!==id})}/>}
+                            {offer?.unlocked && <Action compact title={(rank ? 'Upgrade to ' : 'Buy rank ') + offer.rank}
+                              disabled={progress.essence < offer.cost} onPress={() => void upgrade({ familiar: id, blade: true })} />}
+                          </View>
                         </View>;
                       })}
-                      <Text style={styles.label}>{formatValue(resolveAttack({...progress,weaponUpgrades:progress.weaponUpgrades+1},'normal',0,clock,()=>1)?.damage ?? 0n)} dmg after upgrade</Text>
+                      <Text style={styles.label}>{formatValue(weaponHitPreview({...progress,weaponUpgrades:progress.weaponUpgrades+1},'normal',clock))} dmg after upgrade</Text>
                     </View>
                   )}
                 </View>
@@ -1616,9 +1631,9 @@ const styles = StyleSheet.create({
   enemy: { fontSize: 27, fontWeight: '700', color: '#182321', textAlign: 'center' },
   damageSlot: { height: 45, width: '100%', maxWidth: 360 },
   hitAnchor: { position: 'absolute', width: 76, marginLeft: -38, alignItems: 'center' },
-  hitSplash: { minWidth: 38, maxWidth: 60, height: 24, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
-  criticalSplash: { minWidth: 50, maxWidth: 72, height: 32 },
-  hitBackground: { position: 'absolute', width: '100%', height: '100%', alignSelf: 'center' },
+  hitSplash: { minWidth: 46, maxWidth: 70, height: 29, paddingHorizontal: 9, alignItems: 'center', justifyContent: 'center' },
+  criticalSplash: { minWidth: 60, maxWidth: 84, height: 38 },
+  hitBackground: { position: 'absolute', width: '100%', height: '100%', alignSelf: 'center', transform: [{ scale: 1.5 }] },
   damageText: { color: '#fff', fontSize: 14, fontWeight: '900', textShadowColor: '#000', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 2, includeFontPadding: false },
   criticalText: { color: '#ffe454', fontSize: 20 },
   supercritText: { color: '#ff9e36' },
@@ -1648,7 +1663,7 @@ const styles = StyleSheet.create({
   upgrades: { backgroundColor: '#80551c' },
   menuButtonMuted: { opacity: 0.7 },
   menuIcon: { color: '#fff', fontSize: 23, fontWeight: '700' },
-  abilitiesPopup: { position: 'absolute', left: 14, width: '62%', maxWidth: 300, backgroundColor: '#f3f6ef', borderWidth: 1, borderColor: '#c6d5cc', borderRadius: 10, padding: 8, gap: 4 },
+  combatPopup: { position: 'absolute', width: '62%', maxWidth: 300, backgroundColor: '#f3f6ef', borderWidth: 1, borderColor: '#c6d5cc', borderRadius: 10, padding: 8, gap: 4 },
   emptyAbilitySlot: { flex: 1 },
   slotButton: { flex: 1, minHeight: 44, gap: 1, justifyContent: 'center', alignItems: 'center', borderRadius: 7, backgroundColor: '#e5eee9' },
   slotButtonSelected: { backgroundColor: '#315984' },
@@ -1700,8 +1715,8 @@ const styles = StyleSheet.create({
   buttonText: { color: '#fff', fontWeight: '700', fontSize: 13, textAlign: 'center' },
   buttonTextDisabled: { color: '#42544f' },
   shopOverlay: { ...StyleSheet.absoluteFill, zIndex: 10 },
-  shop: { position: 'absolute', right: 14, left: '50%', backgroundColor: '#e5eee9', borderTopLeftRadius: 10, borderBottomLeftRadius: 10 },
-  shopContent: { padding: 8, gap: 6 },
+  shop: { right: 14, backgroundColor: '#e5eee9' },
+  shopContent: { gap: 6 },
   weaponShopItem: { gap: 4 },
   shopItem: { gap: 4, paddingTop: 7, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#b6c9bf' },
 });
