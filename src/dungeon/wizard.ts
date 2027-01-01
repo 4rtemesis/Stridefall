@@ -1,7 +1,7 @@
 import type { Progress } from './progression.ts';
 import { statusRules, roundRatio } from './balance.ts';
 
-export type StackBuff = { stacks:number; until:number };
+export type StackBuff = { stacks:number; until:number; powers?:number[] };
 export type SpellTick = { damage:bigint; at:number; type:'fire'|'arcane' };
 export const wizardSpells = {
   fireball: {icon:'🔥', name:'Fireball', level:1, cost:20, multiplier:20, cooldown:0, description:'Deal 20× tap damage as Fire.'},
@@ -40,7 +40,7 @@ export function wizardMultiplier(id:Spell, p:Progress, now:number) {
 }
 
 // All scheduled amounts have already received their source and target modifiers.
-export function applySpellEffect(id:Spell, p:Progress, now:number, normal:bigint, burnImmune:boolean) {
+export function applySpellEffect(id:Spell, p:Progress, now:number, normal:bigint, burnImmune:boolean, mastery=1) {
   let progress = p;
   let dueBurn = 0n, explosion = 0n;
   const ticks = p.spellTicks ?? [];
@@ -51,11 +51,14 @@ export function applySpellEffect(id:Spell, p:Progress, now:number, normal:bigint
       break;
     }
     case 'frostbolt':
-      progress = {...p,freeze:{stacks:activeStacks(p.freeze,now)+1,until:now+statusRules.freeze.duration}};
+      progress = {...p,freeze:{stacks:activeStacks(p.freeze,now)+Math.floor(mastery+1e-9),until:now+statusRules.freeze.duration}};
       break;
-    case 'attunement':
-      progress = {...p,attunement:{stacks:Math.min(10,activeStacks(p.attunement,now)+1),until:now+10000}};
+    case 'attunement': {
+      const count=activeStacks(p.attunement,now);
+      const powers=[...(count ? p.attunement?.powers??Array.from({length:count},()=>1) : []),mastery].slice(-10);
+      progress={...p,attunement:{stacks:powers.length,until:now+10000,...(powers.some(v=>v!==1)?{powers}:{})}};
       break;
+    }
     case 'overload':
       progress = {...p,overload:{stacks:activeStacks(p.overload,now)+1,until:now+10000}};
       break;

@@ -19,7 +19,7 @@ test('prestige 0–6 gates classes, expeditions and both rings independently; le
   banks.forEach((bank,i)=>{
     const p=startCampaign(1,bank);
     assert.equal(classAvailable(p,'rogue',bank),i>=2);
-    assert.equal(expeditionsUnlocked(p.gear),i>=3);
+    assert.equal(expeditionsUnlocked(p.gear),i>=5);
     assert.equal(slotUnlocked(p.gear,'ring'),i>=4);
     assert.equal(slotUnlocked(p.gear,'ring2'),i>=6);
   });
@@ -50,8 +50,8 @@ test('Spirit, Mastery, Wisp and Adrenaline affect energy once; basic attacks alw
   assert.equal(cast(specialist,'ambush').progress.rage,0);
   const wisp={...p,equippedBlade:'wisp',familiars:{wisp:{level:200,blade:true,bladeRank:2,enhancements:[]}}};
   const rushed=cast(wisp,'adrenaline').progress;
-  assert.equal(energyRate(rushed,1),36);assert.equal(energyRate(rushed,15000),18);
-  assert.equal(hit(rushed,'energyTick',2000).progress.rage,72);
+  assert.ok(Math.abs(energyRate(rushed,1)-43.2)<1e-8);assert.equal(energyRate(rushed,15000),18);
+  assert.ok(Math.abs(hit(rushed,'energyTick',2000).progress.rage-86.4)<1e-8);
   assert.equal(hit(rushed,'energyTick',90000).progress.rage,108);
   assert.equal(cast({...p,rage:100},'sinister').damage,224n);
 });
@@ -140,12 +140,25 @@ test('autocast uses equipped and enabled slots, prefers openings, saves Cold Blo
 
 test('expedition generation filters enchanting rewards and replaces obsolete offers without cancelling dispatched jobs',()=>{
   const make=(level)=>({...rogue(),gear:startGear(level)});
-  const kinds=level=>new Set(Array.from({length:200},(_,i)=>generate(make(level),newBoard(),0,0,()=>i/200).reward.kind));
-  for(const level of [3,4]) {assert.ok(!kinds(level).has('dust'));assert.ok(!kinds(level).has('shards'));}
+  const kinds=level=>new Set(Array.from({length:200},(_,i)=>generate(make(level),newBoard(),2,0,()=>i/200).reward.kind));
+  for(const level of [1,2]) {assert.ok(!kinds(level).has('dust'));assert.ok(!kinds(level).has('shards'));}
   assert.ok(kinds(5).has('dust'));assert.ok(kinds(5).has('shards'));
   const previous=generate(make(5),newBoard(),0,0,()=>0.99);
   const board={...newBoard(),offers:[{...previous,reward:{kind:'shards',amount:1}}],jobs:[{id:123,end:10000}]};
-  const restored=refresh({...make(3),expeditions:board},10,()=>0).expeditions;
+  const restored=refresh({...make(2),gear:{...startGear(2),retainedExpeditions:true},expeditions:board},10,()=>0).expeditions;
   assert.ok(restored.offers.every(m=>!['dust','shards'].includes(m.reward.kind)));
   assert.deepEqual(restored.jobs,board.jobs);
+});
+
+test('Mastery scales Rogue utility and rounded poison applications with stable cast snapshots',()=>{
+  const base=rogue(),p={...base,attributes:{...base.attributes,abilityPower:10},rage:100};
+  const sliced=cast(p,'slice').progress;
+  assert.equal(sliced.slicePower,2);
+  assert.equal(combatInterval(sliced,1),combatInterval(p,1)/2);
+  const shiv=cast(p,'shiv').progress;
+  assert.equal(shiv.poison.stacks,4);
+  const mark=cast(p,'deathMark').progress;
+  assert.equal(mark.mark.reapplications,6);
+  const rushed=cast(p,'adrenaline').progress;
+  assert.equal(energyRate(rushed,1),energyRate(p,1)*3);
 });

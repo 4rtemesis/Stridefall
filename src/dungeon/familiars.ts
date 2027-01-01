@@ -162,13 +162,16 @@ export function familiarOffer(familiar: Familiar, level: number, quantity: Purch
 // Accumulate in units of level × milliseconds so fractional swings do not drift.
 export function advanceFamiliarAttacks(
   progress: FamiliarProgress, remainder: FamiliarHits, elapsedMs: number,
+  activeMs?: (id:FamiliarId)=>number,
 ): FamiliarHits {
   const hits: FamiliarHits = {};
   for (const familiar of familiars) {
     const { id, interval } = familiar;
     const level = progress[id]?.level ?? 0;
-    if (!level) continue;
-    const total = (remainder[id] ?? 0) + elapsedMs * level;
+    const available=activeMs ? activeMs(id) : elapsedMs;
+    if (!level || available<=0) {delete remainder[id];continue;}
+    if (available<elapsedMs) delete remainder[id];
+    const total = (remainder[id] ?? 0) + available * level;
     const intervalMs = interval * 1000;
     const count = Math.floor(total / intervalMs);
     remainder[id] = total % intervalMs;

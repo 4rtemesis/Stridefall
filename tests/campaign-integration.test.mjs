@@ -215,7 +215,8 @@ test('crafted items stay new across reload until their equipment visit is acknow
   assert.equal(progress.gear.owned[second.id].isNew, true);
 });
 
-test('concurrent purchases persist familiar levels, enhancements, and exact essence', async () => {
+test('concurrent purchases persist familiar levels, enhancements, and exact essence', async (t) => {
+  t.mock.method(Date,'now',()=>5000);
   const provider = 'familiar-shop';
   await loadDungeon(provider);
   const state = { ...startCampaign(), essence: 10n ** 72n };
@@ -582,7 +583,7 @@ test('a persisted expedition survives rebirth and two claim attempts credit one 
   seedProgress(provider,{...startCampaign(1,100000000),prestigeUnlocked:true,runEssence:20000000n,familiars:{rat:{level:1,enhancements:[]}}});
   const initial=(await loadDungeon(provider)).progress;
   const offer=initial.expeditions.offers[0];
-  Object.assign(offer,{minutes:10,needs:{Stealth:9},xp:120,reward:{kind:'shards',amount:1}});
+  Object.assign(offer,{minutes:10,needs:{Perception:4},xp:120,reward:{kind:'shards',amount:1}});
   seedProgress(provider,initial);
   const action={type:'dispatch',team:['rat'],id:offer.id};
   const [,again]=await Promise.all([expeditionAction(provider,action),expeditionAction(provider,action)]);
@@ -620,16 +621,16 @@ test('retired talents disappear on load and grant neither ultimate damage nor ov
   assert.equal(hit.progress.lifetime.kills,1);
 });
 
-test('Legacy 5 begins shard accrual at the base rate',async t=>{
+test('Legacy 3 begins shard accrual at the base rate',async t=>{
   let now=5000;
   t.mock.method(Date,'now',()=>now);
   const provider='talent-shards';
   await loadDungeon(provider);
-  seedProgress(provider,startCampaign(1,100000000));
+  seedProgress(provider,startCampaign(1,10000));
   assert.equal((await loadDungeon(provider)).runeChargeUnits,0);
   now+=14400000;
   assert.equal((await loadDungeon(provider)).runeChargeUnits,2000);
-  seedProgress(provider,startCampaign(1,100000000));
+  seedProgress(provider,startCampaign(1,10000));
   now+=14400000;
   assert.equal((await loadDungeon(provider)).runeChargeUnits,4000);
   assert.equal((await loadDungeon(provider)).runeChargeUnits,4000);
@@ -703,4 +704,30 @@ test('unsettled legacy Rhythm income transfers once and only base shard income c
   assert.equal((await loadDungeon(provider)).runeChargeUnits,2400);
   now+=14400000;
   assert.equal((await loadDungeon(provider)).runeChargeUnits,4400);
+});
+
+test('reservation survives a cycle and Swift Passage spends the shared shard ledger once',async t=>{
+  let now=5000;
+  t.mock.method(Date,'now',()=>now);
+  const {expeditionAction}=await import('../src/dungeon/save.ts');
+  const provider='expedition-acceleration';
+  await loadDungeon(provider);
+  seedProgress(provider,{...startCampaign(1,1000000),familiars:{rat:{level:1,enhancements:[]}}});
+  const initial=(await loadDungeon(provider)).progress;
+  const offer=initial.expeditions.offers.find(o=>o.slot===1);
+  Object.assign(offer,{minutes:60,needs:{Perception:1},reward:{kind:'aether',amount:1}});
+  seedProgress(provider,initial);
+  await expeditionAction(provider,{type:'reserve',id:offer.id});
+  now=offer.deadline+1;
+  await expeditionAction(provider,{type:'refresh'});
+  const sent=await expeditionAction(provider,{type:'dispatch',id:offer.id,team:['rat']});
+  assert.equal(sent.progress.expeditions.jobs[0].id,offer.id);
+  const wallet=provider+'/rune-attempts';
+  const {startedAt}=await getTrackingWindow(wallet,now);
+  await creditSteps(wallet,startedAt,now+1,[{start:startedAt,steps:2000}]);
+  const before=(await expeditionAction(provider,{type:'refresh'})).units;
+  const speed=()=>expeditionAction(provider,{type:'accelerate',id:offer.id});
+  const [,last]=await Promise.all([speed(),speed()]);
+  assert.equal(last.units,before-2000);
+  assert.equal(last.progress.expeditions.jobs[0].end,sent.progress.expeditions.jobs[0].end-1800000);
 });

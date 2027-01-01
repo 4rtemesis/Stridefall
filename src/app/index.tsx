@@ -2,7 +2,7 @@ import { CombatBuffs } from '../components/CombatBuffs';
 import { characterBuffs } from '../dungeon/buffs';
 import { damageTypes, regionAffinity, affinityPercent, statusImmunities } from '../dungeon/affinities';
 import { Expeditions, Proficiency } from '../components/Expeditions';
-import { buffs as expeditionEffects, expeditionsUnlocked, unspent, type Buff, type Roster } from '../dungeon/expeditions';
+import { away, minute as expeditionMinute, buffs as expeditionEffects, expeditionsUnlocked, unspent, type Buff, type Roster } from '../dungeon/expeditions';
 import { classes, classAvailable, playableClasses } from '../dungeon/classes';
 import { memo, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Alert, Animated, AppState, BackHandler, Easing, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
@@ -145,7 +145,7 @@ function EnemyStatuses({p,now,hits}:{p:Progress;now:number;hits:VisibleHit[]}) {
   </View>;
 }
 const rewardDuration = 3000;
-const roadmap = ['Warrior','Wizard','Rogue','Familiar Expeditions','First ring slot','Enchanting, Rune Matching and Stride Shards','Second ring slot'];
+const roadmap = ['Warrior','Wizard','Rogue','Enchanting, Rune Matching and Stride Shards','First ring slot','Familiar Expeditions','Second ring slot'];
 
 function echoMultiplier(bank: Echoes, current: Echoes = 0) {
   const numerator = echoPowerUnits(bank), denominator = echoPowerUnits(current);
@@ -256,6 +256,7 @@ export default function DungeonScreen() {
   const canTravel=expeditionsUnlocked(progress?.gear);
   const activeEffects=(Object.keys(expeditionEffects) as Buff[]).filter(id=>(progress?.expeditionBuffs?.[id]??0)>clock);
   const completed=progress?.expeditions?.jobs.filter(j=>j.end<=clock).length??0;
+  const traveling=!!progress?.expeditions?.jobs.some(j=>j.end>clock);
   const trainingPoints=Object.values(progress?.expeditions?.roster??{}).reduce((sum,t)=>sum+unspent(t),0);
   async function tripAction(action:ExpeditionAction) {
     try {
@@ -269,14 +270,17 @@ export default function DungeonScreen() {
       throw error;
     }
   }
-  const refreshTrips=useEffectEvent(()=>void tripAction({type:'refresh'}).catch(()=>{}));
+  const refreshTrips=useEffectEvent(()=>{
+    const board=progress?.expeditions;
+    if(!board||board.refill.length<3||board.refill.some(t=>t<=Date.now())) void tripAction({type:'refresh'}).catch(()=>{});
+  });
   useEffect(()=>{
     if(!foreground||!canTravel) return;
-    const tick=setInterval(()=>setClock(Date.now()),tripsOpen||activeEffects.length?1000:15000);
+    const tick=setInterval(()=>setClock(Date.now()),tripsOpen||activeEffects.length||traveling?1000:15000);
     const initial=tripsOpen?setTimeout(refreshTrips,0):undefined;
-    const refresh=tripsOpen?setInterval(refreshTrips,15000):undefined;
+    const refresh=tripsOpen?setInterval(refreshTrips,1000):undefined;
     return ()=>{clearTimeout(initial);clearInterval(tick);clearInterval(refresh);};
-  },[foreground,canTravel,tripsOpen,activeEffects.length]);
+  },[foreground,canTravel,tripsOpen,activeEffects.length,traveling]);
   const shardsUnlocked = accessLevel(progress?.gear) >= enchantingLevel;
   const shards = Math.floor(runeChargeUnits / stepsPerAttempt);
   useEffect(() => {
@@ -671,7 +675,12 @@ export default function DungeonScreen() {
 
   const tickFamiliars = useEffectEvent(async (remainder: FamiliarHits, elapsedMs: number) => {
     if (!progress || !battling) return;
-    const familiarHits = advanceFamiliarAttacks(progress.familiars, remainder, elapsedMs);
+    const now=Date.now();
+    const familiarHits = advanceFamiliarAttacks(progress.familiars, remainder, elapsedMs,id=>{
+      if(away(progress.expeditions,id,now)) return 0;
+      const latest=Math.max(now-elapsedMs,...(progress.expeditions?.jobs??[]).filter(j=>j.team.includes(id)&&j.end<=now).map(j=>j.end));
+      return Math.max(0,now-latest);
+    });
     if (Object.keys(familiarHits).length === 0) return;
     familiarAttackPending.current = true;
     try {
@@ -857,7 +866,7 @@ export default function DungeonScreen() {
           </View>
         </View>
       </Modal>}
-      {progress && canTravel && tripsOpen && <Expeditions p={progress} now={clock} act={tripAction} error={tripError} close={()=>setTripsOpen(false)}/>}
+      {progress && canTravel && tripsOpen && <Expeditions p={progress} now={clock} shards={shards} act={tripAction} error={tripError} close={()=>{setTripsOpen(false);void tripAction({type:"release"}).catch(()=>{});}}/>}
       {progress && equipmentOpen && <EquipmentPanel lastPanel={lastPanel} remember={setLastPanel} runes={{units:runeChargeUnits,start: async () => { const next = await startPuzzle(provider.id, progress.gear.sequence); setProgress(next); if (next.gear.sequence > progress.gear.sequence) setRuneChargeUnits(value => Math.max(0, value - stepsPerAttempt)); await synchronize(); },
         move: async (a,b) => { const puzzle = progress.gear.puzzle; if (puzzle) setProgress(await moveRune(provider.id, puzzle.id, puzzle.moves, a,b)); },
         exchange: async (from,to) => setProgress(await transmute(provider.id, from,to))}} onAutoSalvage={async option => {
@@ -1002,7 +1011,7 @@ export default function DungeonScreen() {
                           </View>
                         )}
                       </View>
-                      <Fighters siphon={siphon} progress={progress.familiars} impacts={familiarImpacts} autoImpact={autoImpact} />
+                      <Fighters siphon={siphon} progress={Object.fromEntries(Object.entries(progress.familiars).filter(([id])=>!away(progress.expeditions,id as FamiliarId,clock)))} impacts={familiarImpacts} autoImpact={autoImpact} />
 
                       {!progress.hasTappedToAttack && <Text style={styles.label}>Tap anywhere open to attack</Text>}
                     </>
@@ -1249,7 +1258,7 @@ export default function DungeonScreen() {
                     </View>
                   )}
                 </View>
-                <FamiliarShop roster={canTravel?progress.expeditions?.roster:undefined} progress={progress.familiars} quantity={progress.familiarQuantity ?? 1} combat={familiarDps!} essence={progress.essence} onPurchase={upgrade} />
+                <FamiliarShop campaign={progress} now={clock} roster={canTravel?progress.expeditions?.roster:undefined} progress={progress.familiars} quantity={progress.familiarQuantity ?? 1} combat={familiarDps!} essence={progress.essence} onPurchase={upgrade} />
                 <View style={styles.shopItem}>
                   <Action compact title="Rebirth" onPress={() => { setPrestigeError(''); selectClass(progress.classId); setChoosingClass(false); setPrestigeOpen(true); }} />
                   <Action compact title="Restart from scratch" onPress={confirmRestart} />
@@ -1332,7 +1341,8 @@ function EnemyAffinities({region,enemy}:{region:string;enemy:string}) {
   ].join('\n'))}><Text style={styles.label}>{summary} ⓘ</Text></Pressable>;
 }
 
-function FamiliarShop({ roster, progress, quantity, combat, essence, onPurchase }: {
+function FamiliarShop({ roster, progress, quantity, combat, essence, onPurchase, campaign, now }: {
+  campaign:Progress; now:number;
   roster?:Roster;
   progress: FamiliarProgress;
   quantity: PurchaseQuantity;
@@ -1349,6 +1359,7 @@ function FamiliarShop({ roster, progress, quantity, combat, essence, onPurchase 
         const { id, glyph, name, enhancements } = familiar;
         const state = progress[id];
         const stats = combat.rows[familiar.index];
+        const trip=away(campaign.expeditions,id,now);
         const { level } = stats;
         const offer = familiarOffer(familiar, level, quantity, essence,roster?.[id]?.rank);
         const available = enhancements.filter(item => item.level <= level && !state?.enhancements.includes(item.level));
@@ -1370,7 +1381,8 @@ function FamiliarShop({ roster, progress, quantity, combat, essence, onPurchase 
                   {level ? `Lv. ${level}` : 'Recruit'} · {title(familiar.damageType)}
                   {hasEnhancement && <Text style={styles.enhancementReady}> {'\u2726'}</Text>}
                 </Text>
-                {level > 0 && <Text style={styles.label}>{formatValue(stats.dps)} DPS ({totalDps ? (stats.dps / totalDps * 100).toFixed(1) : 0}%)</Text>}
+                {trip && <Text style={styles.label}>On expedition · {Math.ceil((trip.end-now)/expeditionMinute)}m left</Text>}
+                {level > 0 && !trip && <Text style={styles.label}>{formatValue(stats.dps)} DPS ({totalDps ? (stats.dps / totalDps * 100).toFixed(1) : 0}%)</Text>}
               </Pressable>
               {level < familiarLevelCap && (
                 <View style={styles.familiarBuy}>

@@ -31,14 +31,14 @@ test('Echo rewards use total run earnings and slot unlocks survive successive re
   }
 });
 
-test('two ring slots share a unique pool and enchanting opens at Legacy 5', () => {
+test('two ring slots share a unique pool and enchanting opens at Legacy 3', () => {
   for(let level=0;level<=6;level++) {
     let gear={...startGear(level),highestDungeon:20,scraps:1000};
     gear.runes.crimson=40;
     const armor=items[0];
     gear=changeGear(collect(gear,{id:armor.id,scraps:0}),'equip',armor.id);
     assert.equal(slots.filter(s=>slotRequirement(s)<=level).length,4+Number(level>=4)+Number(level>=6));
-    assert.equal(changeGear(gear,{recipe:'flurry'},armor.id).owned[armor.id].recipe,level>=5?'flurry':undefined);
+    assert.equal(changeGear(gear,{recipe:'flurry'},armor.id).owned[armor.id].recipe,level>=3?'flurry':undefined);
     const ring=craft(gear,{slot:'ring',rarity:'common'},()=>0);
     if(level<4){assert.equal(ring.gear,gear);continue;}
     gear=changeGear(ring.gear,'equip',ring.id);

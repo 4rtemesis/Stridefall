@@ -1,7 +1,7 @@
 import { wizardSpells, activeStacks, applySpellEffect, isWizardSpell, overloadValues, wizardMultiplier, wizardDamageType, type SpellTick, type StackBuff } from './wizard.ts';
 import { affinityPercent, classAffinities, familiarTypes, regionAffinity, statusImmunities, typedDamage, type DamageType } from './affinities.ts';
 import { echoesFor, runEarnings } from './echoes.ts';
-import { buffValue, expeditionRules, type Board, type BuffTimers } from './expeditions.ts';
+import { away, migrateBoard, buffValue, expeditionRules, type Board, type BuffTimers } from './expeditions.ts';
 import { classes, classAvailable } from './classes.ts';
 import { isRogueAbility, consumesMark, rogueAbilities, rogueRules } from './rogue.ts';
 import { resourceGcdMs, statusRules, wizardBalance, addEchoes, exactEchoes, type Echoes, familiarEconomy, roundInfusionCost, roundEconomyPrice, encounterDefense, scaledWithEchoes, autoCastLevel, autoCastInterval, prestigeLevel, combatBalance, damageUpgradeCost, enemyHealthBalance, roundRatio, stepsPerCharge, weaponBalance } from './balance.ts';
@@ -59,7 +59,7 @@ export const specialization = {
   critical: ['Critical taps and autos gain +0.5× critical damage.', 'Critical taps and autos generate 3 extra rage.'],
   haste: ['Auto-attacks generate one extra rage.', 'Auto-attacks deal double damage to guardians and bosses.'],
   autoRage: ['Fixed rage costs fall by 10%.', 'Fixed-cost casts refund 20% of rage spent.'],
-  familiarDamage: ['Familiar hits against guardians and bosses deal 25% more damage.', 'A critical manual tap calls one attack from each owned familiar.'],
+  familiarDamage: ['Familiar hits against guardians and bosses deal 25% more damage.', 'A critical manual tap calls one attack from each available familiar.'],
   abilityPower: ['Ability cooldowns are 10% shorter.', 'Direct ability hits deal 30% more damage.'],
 } as const;
 export const attributeCap = combatBalance.attributeCap;
@@ -86,6 +86,9 @@ export type Progress = {
   energyAt?: number;
   mark?: { reapplications:number };
   sliceUntil?:number;
+  slicePower?:number;
+  relentlessPower?:number;
+  adrenalinePower?:number;
   sliceStart?:number;
   relentlessUntil?:number;
   adrenalineUntil?:number;
@@ -94,6 +97,7 @@ export type Progress = {
   classLoadouts?: Partial<Record<PlayableClass,(Ability|null)[]>>;
   manaTickAt?: number;
   calmUntil?: number;
+  calmStart?: number;
   attunement?: StackBuff;
   overload?: StackBuff;
   curses?: {base:bigint; nextTick:number; tick:number; carry?:number}[];
@@ -102,7 +106,7 @@ export type Progress = {
   expeditionBuffStarts?: BuffTimers;
   aether: number;
   lastWispExpiry?: number;
-  balanceVersion: 30;
+  balanceVersion: 31;
   equippedBlade?: FamiliarId;
   discoveredFamiliars?: FamiliarId[];
   affinityRemainder?: number;
@@ -316,7 +320,7 @@ const scaled = (damage: bigint, multiplier: number) => roundRatio(damage * BigIn
 export const beastmasterActive = (progress: Progress, now: number) =>
   activeSet(progress) === 'beastmaster' && now >= progress.manualAt + setBalance.idleMs;
 export const combatInterval = (progress: Progress, now: number) =>
-  autoAttackInterval(effectiveAttributes(progress, now).haste) / (1 + bladeEffect(progress, 'fae') / 100) / ((progress.sliceUntil ?? 0)>now ? 1+rogueRules.sliceSpeed/100 : 1);
+  autoAttackInterval(effectiveAttributes(progress, now).haste) / (1 + bladeEffect(progress, 'fae') / 100) / ((progress.sliceUntil ?? 0)>now ? 1+rogueRules.sliceSpeed/100*(progress.slicePower??1) : 1);
 export const combatRageCapacity = (progress: Progress, now = Date.now()) => resourceCapacity(progress.classId ?? 'warrior',effectiveAttributes(progress, now).abilityPower);
 export const perkRank = (p:Progress, key:Attribute, _now:number) => p.attributes[key];
 export const combatAutoRage = (progress: Progress, now = Date.now()) => autoAttackRage(effectiveAttributes(progress, now).autoRage) + Number(perkRank(progress,'haste',now) >= 25);
@@ -410,7 +414,7 @@ export function weaponType(progress: Progress): DamageType {
 }
 const warriorTypes: Partial<Record<Ability,DamageType>> = { execute:'crushing', crush:'crushing', exploit:'sharp', rupture:'sharp' };
 export const powerMultiplier = (rank:number) => 1 + rank / 10;
-function tapBuff(p:Progress,now:number) { return 1 + activeStacks(p.attunement,now)/10; }
+function tapBuff(p:Progress,now:number) { return 1 + (activeStacks(p.attunement,now) ? (p.attunement?.powers?.reduce((sum,v)=>sum+v,0) ?? p.attunement!.stacks)/10 : 0); }
 function weaponDamage(progress: Progress, multiplier: number, enrage: number, now: number) {
   const rank = effectiveAttributes(progress, now).damage;
   return scaledWithEchoes(2n ** BigInt(progress.weaponUpgrades), multiplier * enrage * powerMultiplier(rank) * (1 + bladeEffect(progress, 'golem') / 100), progress.prestigeBonus);
@@ -514,7 +518,7 @@ export function resourceTick(classId: CharacterClass, spirit: number, loadout?: 
 export const resourceName = (p?:Progress|null) => classes[p?.classId ?? 'warrior'].resource;
 export function energyRate(p:Progress,now:number) {
   const tick = resourceTick('rogue',effectiveAttributes(p,now).autoRage,p)!;
-  return tick.amount*1000/tick.intervalMs*((p.adrenalineUntil ?? 0)>now ? rogueRules.rushMultiplier : 1);
+  return tick.amount*1000/tick.intervalMs*((p.adrenalineUntil ?? 0)>now ? 1+(rogueRules.rushMultiplier-1)*(p.adrenalinePower??1) : 1);
 }
 export function settleEnergy(p:Progress,now:number) {
   if (p.classId!=='rogue' || now<=(p.energyAt ?? -1)) return p;
@@ -592,10 +596,30 @@ export function abilityDescription(progress: Progress, action: Ability, now=Date
   const cooldown = ability.cooldown ? ` ${seconds}s cooldown.` : '';
   if (action === 'overload') {
     const {stacks,multiplier} = overloadValues(progress,now);
-    return [ability.description, ' '+multiplier+'× damage · '+stacks+' stacks · '+Math.max(0,Math.ceil(((progress.overload?.until ?? 0)-now)/1000))+'s left'];
+    return [ability.description, ' '+Math.round(multiplier*power*100)/100+'× damage · '+stacks+' stacks · '+Math.max(0,Math.ceil(((progress.overload?.until ?? 0)-now)/1000))+'s left'];
   }
-  if (isRogueAbility(action)) return [ability.description,cooldown];
-  if (action in wizardSpells) return [ability.description,cooldown];
+  const mastery=masteryMultiplier(effectiveAttributes(progress,now).abilityPower);
+  const n=(v:number)=>Math.round(v*100)/100;
+  const hit=(v:number)=>n(direct(v).value)+'× tap damage';
+  switch(action){
+    case 'sinister':return ['Deal '+hit(ability.multiplier)+' and Mark the enemy.',cooldown];
+    case 'ambush':return ['Deal '+hit(ability.multiplier)+' and Mark an enemy at 90% HP or higher.',cooldown];
+    case 'eviscerate':return ['Deal '+hit(ability.multiplier)+', doubled when consuming Mark.',cooldown];
+    case 'shiv':{const stacks=Math.floor(rogueRules.shivStacks*mastery+1e-9);return ['Deal '+hit(ability.multiplier)+' and apply '+stacks+' Poison stacks; '+(2*stacks)+' when consuming Mark.',cooldown];}
+    case 'slice':return ['+'+n(rogueRules.sliceSpeed*power)+'% auto speed for 15s; consume Mark for 30s.',cooldown];
+    case 'relentless':return ['Restore up to '+n(rogueRules.refund*power)+' Energy on consuming Mark (max 80% of cast cost) for 10s.',cooldown];
+    case 'deathMark':return ['Mark the enemy and reapply after '+Math.floor(rogueRules.reapplications*power+1e-9)+' consumptions.',cooldown];
+    case 'adrenaline':return [n(1+(rogueRules.rushMultiplier-1)*power)+'× Energy regeneration for 15s.',cooldown];
+    case 'coldBlood':return [ability.description,cooldown];
+    case 'fireball':return ['Deal '+hit(ability.multiplier)+' as Fire.',cooldown];
+    case 'frostbolt':return ['Deal '+hit(ability.multiplier)+' as Frost; apply '+Math.floor(mastery+1e-9)+' Freeze stack(s) for 10s. Each increases critical damage received by 10%.',cooldown];
+    case 'arcaneBlast':return ['Deal '+hit(ability.multiplier)+' as Arcane each second for 5s. Casts overlap.',cooldown];
+    case 'calmMind':return ['Halve spell mana costs for '+n(wizardBalance.calmDuration*power/1000)+'s. Ignores global cooldown.',cooldown];
+    case 'fireblast':return ['Deal '+hit(ability.multiplier)+' as Fire. Burn adds 50% over 6s.',cooldown];
+    case 'frostShard':return ['Deal '+hit(ability.multiplier)+' as Frost, or '+hit(20)+' against Frozen enemies.',cooldown];
+    case 'attunement':return ['Deal '+hit(ability.multiplier)+' as Arcane; gain +'+n(10*mastery)+'% tap damage per stack for 10s (max 10).',cooldown];
+    case 'ignite':return ['Deal '+hit(ability.multiplier)+' as Fire and explode remaining Burn for double damage.',cooldown];
+  }
   switch (action) {
     case 'exploit': return ['After a critical hit, deal ', direct(ability.multiplier), '\u00d7 tap damage.'];
     case 'crush': return ['Deal ', direct(ability.multiplier), '\u00d7 tap damage.'];
@@ -765,6 +789,7 @@ function targetDamage(progress: Progress, now: number) {
 // Ten-thousandths preserve small Proficiency bonuses even on a one-damage hit.
 export const familiarUnit = 10000n;
 export function familiarHitDamage(progress: Progress, familiar: Familiar, now: number, affected = targetDamage(progress,now), rawUnits = false) {
+  if (away(progress.expeditions,familiar.id,now)) return 0n;
   const state = progress.familiars[familiar.id];
   const gear = equippedBonuses(progress.gear);
   const stats = effectiveAttributes(progress, now);
@@ -845,7 +870,7 @@ export function familiarCombatStats(progress: Progress, now: number) {
     const units = familiarHitDamage(progress, familiar, now, affected);
     // Convert only the final display value after removing the fixed-point scale.
     const damage = Number(units / familiarUnit) + Number(units % familiarUnit) / Number(familiarUnit);
-    const speed = level / familiar.interval;
+    const speed = away(progress.expeditions,familiar.id,now) ? 0 : level / familiar.interval;
     return { level, damage, speed, dps: damage * speed * critPower };
   });
   return { rows, total: rows.reduce((sum, row) => sum + row.dps, 0) };
@@ -893,7 +918,7 @@ function resolveMove(progress: Progress, action: Exclude<Attack,'manaTick'|'ener
     for (const familiar of familiars) {
       const state = progress.familiars[familiar.id];
       const count = hits[familiar.id];
-      if (!state || !count || !Number.isSafeInteger(count) || count < 0) continue;
+      if (!state || !count || !Number.isSafeInteger(count) || count < 0 || away(progress.expeditions,familiar.id,now)) continue;
       const normal = familiarHitDamage(progress, familiar, now, affected);
       const counts = [count, 0, 0];
       if (set === 'wildstalker') {
@@ -1073,17 +1098,17 @@ function resolveMove(progress: Progress, action: Exclude<Attack,'manaTick'|'ener
         const marked=markedOnCast;
         if (!repeat && marked && consumesMark(action)) {
           const charges=progress.mark!.reapplications;
-          const refund=(progress.relentlessUntil ?? 0)>now ? rogueRules.refund : 0;
+          const refund=(progress.relentlessUntil ?? 0)>now ? Math.min(Math.floor(cost*.8),rogueRules.refund*(progress.relentlessPower??1)) : 0;
           progress={...progress,mark:charges ? {reapplications:charges-1} : undefined,rage:addRage(progress,refund,now)};
         }
         if (!repeat) switch (action) {
           case 'sinister': case 'ambush': progress={...progress,mark:progress.mark ?? {reapplications:0}}; break;
-          case 'deathMark': progress={...progress,mark:{reapplications:rogueRules.reapplications}}; break;
-          case 'slice': progress={...progress,sliceStart:now,sliceUntil:now+rogueRules.sliceMs*(marked?2:1)}; break;
-          case 'relentless': progress={...progress,relentlessUntil:now+rogueRules.refundMs}; break;
-          case 'adrenaline': progress={...progress,adrenalineUntil:now+rogueRules.rushMs}; break;
+          case 'deathMark': progress={...progress,mark:{reapplications:Math.floor(rogueRules.reapplications*power+1e-9)}}; break;
+          case 'slice': progress={...progress,sliceStart:now,sliceUntil:now+rogueRules.sliceMs*(marked?2:1),slicePower:power}; break;
+          case 'relentless': progress={...progress,relentlessUntil:now+rogueRules.refundMs,relentlessPower:power}; break;
+          case 'adrenaline': progress={...progress,adrenalineUntil:now+rogueRules.rushMs,adrenalinePower:power}; break;
           case 'coldBlood': progress={...progress,coldBloodReady:true}; break;
-          case 'shiv': if (!statusImmunities(enemy.name).includes('poison')) progress=addPoison(progress,rogueRules.shivStacks*(marked?2:1),now,now,true); break;
+          case 'shiv': if (!statusImmunities(enemy.name).includes('poison')) progress=addPoison(progress,Math.floor(rogueRules.shivStacks*masteryMultiplier(effectiveAttributes(progress,now).abilityPower)+1e-9)*(marked?2:1),now,now,true); break;
         }
         if (!ability.multiplier) return false;
         const tier=Math.max(progress.coldBloodReady ? 1 : 0,critTier(criticalChance(progress,now),roll()));
@@ -1099,7 +1124,7 @@ function resolveMove(progress: Progress, action: Exclude<Attack,'manaTick'|'ener
       if (isWizardSpell(action)) {
         const type = wizardDamageType(action);
         if (action === 'calmMind') {
-          progress = {...progress,calmUntil:now+wizardBalance.calmDuration};
+          progress = {...progress,calmUntil:now+Math.round(wizardBalance.calmDuration*power),calmStart:now};
           return false;
         }
         const mult = wizardMultiplier(action,progress,now);
@@ -1112,7 +1137,7 @@ function resolveMove(progress: Progress, action: Exclude<Attack,'manaTick'|'ener
           const amount = tier ? scaled(base,criticalMultiplier(progress,0,now,tier)) : base;
           recordHit(direct(amount,type),'character',tier,type);
         }
-        const result = applySpellEffect(action,progress,now,normal,statusImmunities(enemy.name).includes('burn'));
+        const result = applySpellEffect(action,progress,now,normal,statusImmunities(enemy.name).includes('burn'),masteryMultiplier(effectiveAttributes(progress,now).abilityPower));
         progress = result.progress;
         recordHit(result.dueBurn,'burn',0,'fire');
         recordHit(result.explosion,'character',0,'fire');
@@ -1150,7 +1175,7 @@ function resolveMove(progress: Progress, action: Exclude<Attack,'manaTick'|'ener
     }
 
     const crit = cast();
-    if (action !== 'overload' && action !== 'attunement' && ((set === 'spellweaver' && crit) || (set === 'overlord' && roll() < Math.min(1, Object.keys(progress.familiars).length * setBalance.councilChance)))) {
+    if (action !== 'overload' && action !== 'attunement' && ((set === 'spellweaver' && crit) || (set === 'overlord' && roll() < Math.min(1, familiars.filter(f=>progress.familiars[f.id]?.level && !away(progress.expeditions,f.id,now)).length * setBalance.councilChance)))) {
       const repeatsBuff = action === 'rageSurge' || action === 'enrage' || action === 'keenEdge';
       if (repeatsBuff) {
         if (action === 'rageSurge') progress = { ...progress, surgePower: 2 * power };
@@ -1256,7 +1281,7 @@ export function startCampaign(runNumber = 1, prestigeBonus: Echoes = 0, selected
   const rogueUnlocked = previousRogue || prestigeLevel(prestigeBonus)>=2;
   const classId = classAvailable({wizardUnlocked:unlocked,rogueUnlocked},selected,prestigeBonus) ? selected : 'warrior';
   return {
-    ...openDungeon(0), discoveredFamiliars:['rat'], aether: 0, familiarQuantity: 1, balanceVersion: 30, runEssence: 0n, tutorials: [], xp: 0, essence: 0n, weaponUpgrades: 0, familiars: {}, prestigeBonus, dungeonsCleared: 0, runNumber,
+    ...openDungeon(0), discoveredFamiliars:['rat'], aether: 0, familiarQuantity: 1, balanceVersion: 31, runEssence: 0n, tutorials: [], xp: 0, essence: 0n, weaponUpgrades: 0, familiars: {}, prestigeBonus, dungeonsCleared: 0, runNumber,
     ...(unlocked && {wizardUnlocked:true}), ...(rogueUnlocked && {rogueUnlocked:true}), ...(classId === "rogue" && {energyAt:now}), classId, rage: classId === 'wizard' ? 200 : classId === 'rogue' ? 100 : 0, ...(classId === 'wizard' && {manaTickAt:now+2000}), hasTappedToAttack: false, cooldowns: {}, attributes: { ...emptyStats },
     lastRewardedFloor: 0, gear: startGear(prestigeLevel(prestigeBonus)), lifetime: { kills: 0, damage: 0n, taps: 0, prestiges: 0 }, pendingPrestige: 0, prestigeUnlocked: prestigeBonus > 0, lastActivityAt: 0, manualAt: 0, commanderTaps: 0, critStreak: 0, wisps: {},
     seenAbilities: [], autoCastBySlot: {}, abilitySlots: defaultAbilitySlots(0,{},classId), exploitReady: false, enrageUntil: 0, keenEdgeUntil: 0, bleeds: [], sunder: null, rageSurge: null,
@@ -1288,7 +1313,7 @@ export function currentEncounter(progress: Progress) {
 type SavedBleed = TimedTicks & { damage: string | bigint | number };
 
 type SavedProgress = Partial<Pick<Progress, 'aether' | 'gear' | 'pendingPrestige' | 'prestigeUnlocked' | 'wisps' | 'manualAt' | 'commanderTaps' | 'critStreak'>> & Omit<Progress, 'aether' | 'gear' | 'pendingPrestige' | 'prestigeUnlocked' | 'wisps' | 'manualAt' | 'commanderTaps' | 'critStreak' | 'familiarQuantity' | 'runEssence' | 'tutorials' | 'lifetime' | 'balanceVersion' | 'essence' | 'hp' | 'familiars' | 'prestigeBonus' | 'dungeonsCleared' | 'hasTappedToAttack' | 'attributes' | 'enrageUntil' | 'keenEdgeUntil' | 'bleeds' | 'autoCastBySlot' | 'abilitySlots' | 'sunder' | 'rageSurge'> & {
-  balanceVersion?: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30;
+  balanceVersion?: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31;
   talents?: Record<string,number>; rhythmSince?:number[];
   hp: string | number | bigint;
   lifetime?: { kills: number; damage: string | bigint; taps?: number; prestiges: number };
@@ -1426,7 +1451,7 @@ export function migrateCampaign(saved: SavedProgress): Progress {
     ...(rememberedSlots && { rememberedSlots }),
     exploitReady: level >= abilities.exploit.level && saved.exploitReady,
     familiarQuantity: saved.familiarQuantity === 25 ? 100 : saved.familiarQuantity ?? 1,
-    balanceVersion: 30,
+    balanceVersion: 31,
     tutorials: saved.tutorials ?? [],
     runEssence: BigInt(saved.runEssence ?? saved.essence ?? oldGold ?? 0),
     lifetime: { kills: saved.lifetime?.kills ?? 0, damage: BigInt(saved.lifetime?.damage ?? 0), taps: saved.lifetime?.taps ?? 0, prestiges: saved.lifetime?.prestiges ?? 0 },
@@ -1571,6 +1596,11 @@ export function migrateCampaign(saved: SavedProgress): Progress {
     const credit = BigInt(saved.pendingPrestige ?? 0)-BigInt(echoesFor(progress.runEssence));
     if (credit>0n) progress.priorRunEchoCredit=credit.toString();
     Object.assign(progress,runEarnings(progress,progress.runEssence));
+  }
+  if ((saved.balanceVersion ?? 0)<31) {
+    if (Math.max(progress.gear.prestigeLevel,progress.gear.retainedLevel??0)>=3 || progress.expeditions)
+      progress.gear={...progress.gear,retainedExpeditions:true};
+    if (progress.expeditions) progress.expeditions=migrateBoard(progress.expeditions);
   }
   progress.rage = Math.min(progress.rage, combatRageCapacity(progress, progress.offlineSince ?? progress.combatSavedAt ?? Date.now()));
   if ((saved.balanceVersion ?? 0) >= 11) {

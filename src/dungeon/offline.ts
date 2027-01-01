@@ -129,9 +129,33 @@ export function simulateOffline(
     return s.last+(time-s.elapsedActive)/s.speed;
   };
   let autoHits = 0;
+  const jobs=initial.expeditions?.jobs??[];
+  const returnBoundaries=jobs.flatMap(j=>[j.start,j.end]);
   const attackers = familiars.flatMap(familiar => {
     const level = initial.familiars[familiar.id]?.level;
-    return level ? [{ familiar, period: familiar.interval * 1000 / level, hits: 0 }] : [];
+    if (!level) return [];
+    const period=familiar.interval*1000/level;
+    const absences=jobs.filter(j=>j.team.includes(familiar.id)&&j.end>start&&j.start<end)
+      .sort((a,b)=>a.start-b.start);
+    const windows:{from:number;to:number}[]=[];
+    let from=0;
+    for(const j of absences){
+      const until=Math.min(elapsed,Math.max(0,j.start-start));
+      if(until>from) windows.push({from,to:until});
+      from=Math.max(from,j.end-start);
+    }
+    if(from<=elapsed) windows.push({from,to:elapsed});
+    const countAt=(t:number)=>windows.reduce((sum,w)=>sum+Math.max(0,Math.floor((Math.min(t,w.to)-w.from)/period)),0);
+    const next=(hits:number)=>{
+      let index=hits+1;
+      for(const w of windows){
+        const count=Math.floor((w.to-w.from)/period);
+        if(index<=count) return w.from+index*period;
+        index-=count;
+      }
+      return Infinity;
+    };
+    return [{familiar,period,hits:0,countAt,next}];
   });
 
   const percent = BigInt(combatBalance.offlineDamagePercent);
@@ -179,7 +203,7 @@ export function simulateOffline(
     const spellEvent = Math.max(0,Math.min(...(progress.spellTicks ?? []).map(t=>t.at)) - start);
     const manaEvent = progress.classId === 'wizard' ? Math.max(0,(progress.manaTickAt ?? start+2000)-start) : Infinity;
     const time = Math.min(nextAuto, poisonEvent, bleedEvent, curseEvent, manaEvent, spellEvent,
-      ...attackers.map(attacker => (attacker.hits + 1) * attacker.period));
+      ...attackers.map(attacker => attacker.next(attacker.hits)));
     if (time > elapsed) {
       summary.fighting = elapsed;
       break;
@@ -202,7 +226,7 @@ export function simulateOffline(
     const chance = poisonChance(progress);
     const steady = steadyPoison(progress, now, start+nextAuto, combatInterval(progress,now), chance);
     let staticUntil = Math.min(bleedEvent,curseEvent,spellEvent,steady ? Infinity : poisonEvent);
-    for (const expires of [progress.sliceUntil ?? 0,progress.calmUntil ?? 0, progress.freeze?.until ?? 0, progress.attunement?.until ?? 0, progress.enrageUntil, progress.keenEdgeUntil, progress.sunder?.until ?? 0, progress.wisps.attributes ?? 0, ...Object.values(progress.expeditionBuffs ?? {})]) {
+    for (const expires of [progress.sliceUntil ?? 0,progress.calmUntil ?? 0, progress.freeze?.until ?? 0, progress.attunement?.until ?? 0, progress.enrageUntil, progress.keenEdgeUntil, progress.sunder?.until ?? 0, progress.wisps.attributes ?? 0, ...Object.values(progress.expeditionBuffs ?? {}),...returnBoundaries]) {
       if (expires > now) staticUntil = Math.min(staticUntil, expires - start);
     }
     const set = activeSet(progress);
@@ -234,7 +258,7 @@ export function simulateOffline(
       const maxDamage = (until: number) => {
         const taps = countAt(until, interval) - autoHits;
         return (steady?.damage(start+until) ?? 0n) + (criticalUnits * BigInt(taps) + halfRemainder) / 2n + attackers.reduce((total, attacker, index) =>
-          total + familiarDamage[index] * BigInt(Math.floor(until / attacker.period) - attacker.hits), BigInt(progress.familiarRemainder??0)) / familiarUnit;
+          total + familiarDamage[index] * BigInt(attacker.countAt(until) - attacker.hits), BigInt(progress.familiarRemainder??0)) / familiarUnit;
       };
       let low = Math.ceil(time) - 1;
       let high = Math.min(elapsed, Math.ceil(staticUntil) - 1);
@@ -250,7 +274,7 @@ export function simulateOffline(
         if (scaledDamage(maxDamage(mid)) / 100n < limit) low = mid;
         else high = mid - 1;
       }
-      if (low >= time && (countAt(low, interval) > autoHits || attackers.some(a => Math.floor(low / a.period) > a.hits))) {
+      if (low >= time && (countAt(low, interval) > autoHits || attackers.some(a => a.countAt(low) > a.hits))) {
         const taps = countAt(low, interval) - autoHits;
         const { any, supercrit } = critOdds(criticalChance(progress, now));
         // The low and high damage probes bracket either normal/crit or crit/supercrit.
@@ -280,7 +304,7 @@ export function simulateOffline(
         autoHits += taps;
         let petUnits=BigInt(progress.familiarRemainder??0);
         attackers.forEach((attacker, index) => {
-          const hits = Math.floor(low / attacker.period) - attacker.hits;
+          const hits = attacker.countAt(low) - attacker.hits;
           petUnits += BigInt(hits) * familiarDamage[index];
           attacker.hits += hits;
         });
@@ -314,7 +338,7 @@ export function simulateOffline(
     }
     const hits: FamiliarHits = {};
     for (const attacker of attackers) {
-      if (time === (attacker.hits + 1) * attacker.period) {
+      if (time === attacker.next(attacker.hits)) {
         attacker.hits++;
         hits[attacker.familiar.id] = 1;
       }

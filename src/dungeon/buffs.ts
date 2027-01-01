@@ -26,12 +26,12 @@ export function characterBuffs(p:Progress, now:number): BuffIndicator[] {
   timed('Enrage',abilities.enrage.icon,'×'+(1+(p.enragePower ?? 1))+' tap damage',p.enrageUntil,p.buffStarted?.enrage !== undefined ? p.enrageUntil-p.buffStarted.enrage : extendedDuration(p,10000));
   timed('Keen Edge',abilities.keenEdge.icon,'+'+(10*(p.keenPower ?? 1))+'% crit chance',p.keenEdgeUntil,p.buffStarted?.keenEdge !== undefined ? p.keenEdgeUntil-p.buffStarted.keenEdge : extendedDuration(p,10000));
   timed('Rage Surge',abilities.rageSurge.icon,'Regenerate '+(10*(p.surgePower ?? 1))+'% maximum rage per second',abilityBuffEndsAt(p,'rageSurge'),p.buffStarted?.rageSurge !== undefined ? abilityBuffEndsAt(p,'rageSurge')-p.buffStarted.rageSurge : extendedDuration(p,5)*1000);
-  timed('Slice and Dice',abilities.slice.icon,'+'+rogueRules.sliceSpeed+'% auto speed',p.sliceUntil,(p.sliceUntil ?? 0)-(p.sliceStart ?? 0));
-  timed('Relentless Strikes',abilities.relentless.icon,'Restore '+rogueRules.refund+' Energy on Mark consumption',p.relentlessUntil,rogueRules.refundMs);
-  timed('Adrenaline Rush',abilities.adrenaline.icon,'×'+rogueRules.rushMultiplier+' Energy regeneration',p.adrenalineUntil,rogueRules.rushMs);
+  timed('Slice and Dice',abilities.slice.icon,'+'+rogueRules.sliceSpeed*(p.slicePower??1)+'% auto speed',p.sliceUntil,(p.sliceUntil ?? 0)-(p.sliceStart ?? 0));
+  timed('Relentless Strikes',abilities.relentless.icon,'Restore up to '+rogueRules.refund*(p.relentlessPower??1)+' Energy on Mark consumption (max 80% of cast cost)',p.relentlessUntil,rogueRules.refundMs);
+  timed('Adrenaline Rush',abilities.adrenaline.icon,'×'+(1+(rogueRules.rushMultiplier-1)*(p.adrenalinePower??1))+' Energy regeneration',p.adrenalineUntil,rogueRules.rushMs);
   if (p.coldBloodReady) result.push({name:'Cold Blood',icon:abilities.coldBlood.icon,effect:'Next damaging Rogue ability is a guaranteed critical strike.',stacks:1});
-  timed('Calm Mind',abilities.calmMind.icon,'50% lower mana costs',p.calmUntil,wizardBalance.calmDuration);
-  timed('Arcane Attunement',abilities.attunement.icon,'+'+(10*(p.attunement?.stacks ?? 0))+'% tap damage',p.attunement?.until,10000,p.attunement?.stacks);
+  timed('Calm Mind',abilities.calmMind.icon,'50% lower mana costs',p.calmUntil,p.calmStart!==undefined?(p.calmUntil??0)-p.calmStart:wizardBalance.calmDuration);
+  timed('Arcane Attunement',abilities.attunement.icon,'+'+(10*(p.attunement?.powers?.reduce((sum,v)=>sum+v,0)??p.attunement?.stacks??0))+'% tap damage',p.attunement?.until,10000,p.attunement?.stacks);
   const overload = overloadValues(p,now);
   timed('Arcane Overload',abilities.overload.icon,abilityCost(p,'overload',now)+' mana · '+overload.multiplier+'× damage',p.overload?.until,10000,overload.stacks);
   if (p.flurryStacks) timed('Flurry','⚔','+'+(p.flurryStacks*(equippedBonuses(p.gear).effects.flurry ?? 0)*recipes.flurry.value)+'% manual damage',p.manualAt+comboWindow,comboWindow,p.flurryStacks);

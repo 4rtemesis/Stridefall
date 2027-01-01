@@ -135,3 +135,14 @@ test('preview tracks actual effective stats, set thresholds, enchants and ring e
   assert.deepEqual(replace.unique,[{ring:'caller',gained:false},{ring:'archon',gained:true}]);
   assert.equal(ring.equipped.ring,'ring/caller');
 });
+
+test('inventory attribute filter includes enchanted items and combines slot and rarity',()=>{
+  let gear=startGear(3);
+  const item=itemById.get('common/helmet/damage');
+  gear=collect(gear,{id:item.id,scraps:0});
+  gear.owned[item.id]={...gear.owned[item.id],enchantment:{stat:'abilityPower',level:2}};
+  assert.ok(inventoryItems(gear,'helmet','common',['abilityPower']).some(i=>i.id===item.id));
+  assert.ok(inventoryItems(gear,'helmet','common',['damage','critical']).some(i=>i.id===item.id));
+  assert.equal(inventoryItems(gear,'boots','common',['damage']).length,0);
+  assert.equal(inventoryItems(gear,'helmet','common',['critical']).length,0);
+});
