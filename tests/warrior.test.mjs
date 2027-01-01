@@ -244,7 +244,7 @@ test('v16 references, cooldowns, resources and partial health migrate exactly on
   const enemy = currentEncounter(old).enemy;
   old.hp = enemy.version16Hp / 2n;
   const p = reload(old);
-  assert.equal(p.balanceVersion, 30);
+  assert.equal(p.balanceVersion, 31);
   assert.equal(p.hp, roundHealth(old.hp, enemy.hp, enemy.version16Hp));
   assert.deepEqual(p.abilitySlots, ['exploit', 'enrage', null, 'execute', 'crush']);
   assert.deepEqual(p.autoCastBySlot, { 0: 'fullRage' });

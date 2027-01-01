@@ -1,5 +1,5 @@
 import { accessLevel } from './balance.ts';
-import { allocate, claim, dispatch, refresh, type Trait } from './expeditions';
+import { allocate, claim, dispatch, refresh, reserve, release, recall, accelerate, type Trait } from './expeditions';
 import { purchasedBladeRank, type FamiliarId } from './familiars';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { simulateOffline } from './offline';
@@ -21,7 +21,7 @@ export function loadDungeon(provider: string, now = Date.now()) {
     const from = current.offlineSince ?? current.combatSavedAt ?? now;
     const { progress: simulated, summary } = simulateOffline(current, from, now);
     const { offlineSince: _offlineSince, ...active } = advanceClearedDungeon(simulated);
-    const progress = refresh({ ...active, combatSavedAt: Math.max(now, from) }, now);
+    const progress = refresh(release({ ...active, combatSavedAt: Math.max(now, from) },now), now);
     if (accessLevel(progress.gear) >= enchantingLevel) await enableRunes(db, provider, now);
     await save(db, provider, progress);
     return { progress, runeChargeUnits: await settleRuneCharge(db, provider, now), charge: await readAvailableCharge(db, provider), summary, away: from < now ? { from, to: now } : undefined };
@@ -62,7 +62,7 @@ function update(provider: string, change: (progress: Progress) => Progress) {
 
 export function pauseDungeon(provider: string, now = Date.now()) {
   return update(provider, current => current.offlineSince === undefined
-    ? { ...current, offlineSince: Math.max(now, current.combatSavedAt ?? now) } : current);
+    ? { ...release(current,now), offlineSince: Math.max(now, current.combatSavedAt ?? now) } : current);
 }
 
 export function setFamiliarQuantity(provider: string, quantity: NonNullable<Progress['familiarQuantity']>) {
@@ -290,7 +290,7 @@ export function collectWisp(provider: string, run: number, wisp: Wisp, expires: 
 }
 
 
-export type ExpeditionAction = {type:'refresh'} | {type:'dispatch'; id:number; team:FamiliarId[]} |
+export type ExpeditionAction = {type:'refresh'|'release'} | {type:'reserve'|'recall'|'accelerate';id:number} | {type:'dispatch'; id:number; team:FamiliarId[]} |
   {type:'claim'; id:number} | {type:'allocate'; familiar:FamiliarId; key:Trait};
 export function expeditionAction(provider:string,action:ExpeditionAction) {
   return withLedgerTransaction(async db=>{
@@ -298,6 +298,16 @@ export function expeditionAction(provider:string,action:ExpeditionAction) {
     const now=Date.now();
     const p=refresh(current,now);
     let next=p;
+    if(action.type==='reserve') next=reserve(p,action.id,now);
+    if(action.type==='release') next=release(p,now);
+    if(action.type==='recall') next=recall(p,action.id,now);
+    if(action.type==='accelerate') {
+      const sped=accelerate(p,action.id,now);
+      if(sped!==p) {
+        await settleRuneCharge(db,provider,now);
+        if(await spendCharge(db,runeWallet(provider),stepsPerAttempt)) next=sped;
+      }
+    }
     if(action.type==='dispatch') next=dispatch(p,action.id,action.team,now);
     if(action.type==='allocate') next=allocate(p,action.familiar,action.key);
     if(action.type==='claim') {

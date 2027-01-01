@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  natural,
+  natural, reserve, release, recall, accelerate, acceleration, activeJobs,
   traits,
   teamStats,
   allocate,
@@ -60,7 +60,7 @@ function job(p, id = 1, reward = { kind: 'scraps', amount: 10 }, success = true)
   };
   return { ...p, expeditions: { ...p.expeditions, jobs: [...p.expeditions.jobs, m] } };
 }
-test('specialists have equal budgets, separate capped traits and increasing XP costs', () => {
+test('specialists have varied budgets, separate capped traits and increasing XP costs', () => {
   assert.deepEqual(
     Object.keys(natural),
     familiars.map((f) => f.id),
@@ -68,53 +68,57 @@ test('specialists have equal budgets, separate capped traits and increasing XP c
   for (const values of Object.values(natural)) {
     assert.equal(
       values.reduce((a, b) => a + b),
-      25,
+      ({rat:12,wisp:13,golem:11,treant:14,skeleton:13,fae:15,demon:15,dragon:15})[Object.keys(natural).find(id=>natural[id]===values)],
     );
     assert.ok(values.every((v) => v <= 10 && v >= 0));
   }
-  assert.equal(natural.rat[3], 10);
+  assert.equal(natural.rat[1], 5);
   for (let i = 1; i < 20; i++) assert.ok(xpNeeded(i) > xpNeeded(i - 1));
   const p = fresh();
   p.expeditions.roster.rat = award(undefined, 9999999);
   assert.ok(p.expeditions.roster.rat.rank > 20);
-  assert.equal(unspent(p.expeditions.roster.rat), 10);
-  assert.equal(allocate(p, 'rat', 'Stealth'), p);
+  assert.equal(unspent(p.expeditions.roster.rat), 30);
   let next = p;
   for (const k of traits) for (let i = 0; i < 12; i++) next = allocate(next, 'rat', k);
   assert.equal(unspent(next.expeditions.roster.rat), 0);
   assert.equal(
     Object.values(teamStats(next.expeditions.roster, ['rat'])).reduce((a, b) => a + b),
-    35,
+    42,
   );
 });
-test('board saves deadline, duration and difficulty separately and replaces only expired offers', () => {
-  const locked = startCampaign(1, 0);
-  assert.equal(refresh(locked, 0), locked);
-  const p = fresh(),
-    b = p.expeditions;
-  assert.equal(b.offers.length, 5);
-  assert.equal(new Set(b.offers.map((m) => m.name)).size, 5);
-  assert.deepEqual(roundtrip(p).expeditions, b);
-  assert.equal(refresh(p, 200), p);
-  b.offers[1].deadline = 201;
-  const updated = refresh(p, 201, () => 0.99);
-  assert.equal(updated.expeditions.offers.find((o) => o.slot === 1).minutes, 1440);
-  assert.equal(updated.expeditions.offers.find((o) => o.slot === 1).xp, 75 * b.offers[1].xp);
-  assert.equal(updated.expeditions.offers[0].id, b.offers[0].id);
-  assert.equal(dispatch(p, b.offers[1].id, ['rat'], 201), p);
-  const { durations, multipliers } = expeditionRules;
-  for (let i = 1; i < durations.length; i++) {
-    assert.ok(multipliers[i] > multipliers[i - 1]);
-    assert.ok(multipliers[i] / durations[i] < multipliers[i - 1] / durations[i - 1]);
-  }
+test('three rolling tiers, reservation and replacement preserve the independent cycle', () => {
+  const locked=startCampaign(1,0);assert.equal(refresh(locked,0),locked);
+  const p=fresh(),b=p.expeditions;
+  assert.equal(b.offers.length,3);
+  assert.deepEqual(b.offers.map(m=>m.minutes),[10,60,480]);
+  assert.deepEqual(roundtrip(p).expeditions,b);
+  assert.equal(refresh(p,200),p);
+  const [short,medium,long]=b.offers;
+  const time=short.deadline;
+  const accepted=dispatch(p,short.id,['rat'],time-1,()=>0);
+  assert.equal(accepted.expeditions.offers.length,2);
+  assert.equal(refresh(accepted,time-1),accepted);
+  const updated=refresh(accepted,time,()=>.99);
+  assert.equal(updated.expeditions.offers.find(m=>m.slot===0).minutes,30);
+  assert.equal(updated.expeditions.offers.find(m=>m.slot===1).id,medium.id);
+  assert.equal(updated.expeditions.offers.find(m=>m.slot===2).id,long.id);
+  const reserved=reserve(p,short.id,time-1);
+  const held=refresh(reserved,time+1,()=>.99);
+  assert.equal(held.expeditions.offers.find(m=>m.slot===0).id,short.id);
+  assert.equal(dispatch(held,short.id,['rat'],time+1,()=>0).expeditions.jobs.length,1);
+  const released=release(held,time+1,()=>.99);
+  assert.notEqual(released.expeditions.offers.find(m=>m.slot===0).id,short.id);
+  assert.equal(released.expeditions.refill[0],held.expeditions.refill[0]);
+  const {durations,multipliers}=expeditionRules;
+  for(let i=1;i<durations.length;i++) assert.ok(multipliers[i]/durations[i]<multipliers[i-1]/durations[i-1]);
 });
-test('excess stealth cannot replace strength, smaller teams earn more, failure only pays consolation XP', () => {
+test('excess perception cannot replace strength, smaller teams earn more, failure only pays consolation XP', () => {
   const p = fresh(),
     m = p.expeditions.offers[0];
-  m.needs = { Stealth: 5, Strength: 8 };
+  m.needs = { Perception: 4, Strength: 6 };
   m.xp = 120;
   m.reward = { kind: 'aether', amount: 1 };
-  assert.equal(successChance(m, {}, ['rat']), 25);
+  assert.equal(successChance(m, {}, ['rat']), 16);
   assert.equal(successChance(m, {}, ['rat', 'golem']), 100);
   assert.deepEqual(
     [1, 2, 3].map((n) => share(m, n, true)),
@@ -134,11 +138,12 @@ test('excess stealth cannot replace strength, smaller teams earn more, failure o
 test('rebirth keeps jobs and training, locks combat purchases, and frees a returned team before claim', () => {
   const p = fresh(),
     [m, other] = p.expeditions.offers;
-  m.needs = { Stealth: 5 };
+  m.needs = { Perception: 4 };
   m.xp = 120;
   m.reward = { kind: 'aether', amount: 2 };
   const sent = dispatch(p, m.id, ['rat'], 200);
-  assert.equal(familiarCombatStats(p, 201).total, familiarCombatStats(sent, 201).total);
+  assert.ok(familiarCombatStats(p, 201).total > familiarCombatStats(sent, 201).total);
+  assert.equal(familiarCombatStats(sent,201).rows[0].dps,0);
   assert.equal(
     buyUpgrade({ ...sent, essence: 1000n }, { familiar: 'rat', quantity: 1 }).familiars.rat.level,
     2,
@@ -150,7 +155,7 @@ test('rebirth keeps jobs and training, locks combat purchases, and frees a retur
   const unlocked = buyUpgrade({ ...reset, essence: 200n }, { familiar: 'rat', quantity: 1 });
   assert.equal(dispatch(unlocked, other.id, ['rat'], end - 1), unlocked);
   assert.ok(away(unlocked.expeditions, 'rat', end - 1));
-  const again = dispatch(unlocked, other.id, ['rat'], end);
+  const again = dispatch(unlocked, other.id, ['rat'], end,()=>0);
   assert.equal(again.expeditions.jobs.length, 2);
   const trained = allocate(claim(again, m.id, end, 100n), 'rat', 'Strength');
   assert.equal(trained.aether, 2);
@@ -284,4 +289,44 @@ test('saved scrap missions pay the boosted amount once',()=>{
   const result=claim(p,1,100,0n);
   assert.equal(result.gear.scraps-p.gear.scraps,15);
   assert.equal(claim(result,1,100,0n),result);
+});
+
+test('away attacks stop, offline returns start a fresh cadence, and recall gives no XP',()=>{
+  const base={...fresh(),prestigeBonus:0,hp:10n**14n,familiars:{rat:pets.rat}};
+  const mission=base.expeditions.offers[0];mission.needs={Perception:1};
+  const sent=dispatch(base,mission.id,['rat'],100,()=>0);
+  const end=sent.expeditions.jobs[0].end;
+  const move=resolveAttack(sent,{familiarHits:{rat:5}},0,101,()=>.99);
+  assert.equal(move,null);
+  assert.equal(familiarCombatStats(sent,end-1).total,0);
+  assert.ok(familiarCombatStats(sent,end).total>0);
+  const quiet={...sent,familiars:{}};
+  const elapsed=end+4000;
+  const without=simulateOffline(quiet,100,elapsed,()=>.99).progress;
+  const withRat=simulateOffline(sent,100,elapsed,()=>.99).progress;
+  assert.equal(without.hp-withRat.hp,4n);
+  const recalled=recall(sent,mission.id,300);
+  assert.equal(away(recalled.expeditions,'rat',300),undefined);
+  assert.equal(recalled.expeditions.jobs[0].abandoned,true);
+  const done=claim(recalled,mission.id,300,100n);
+  assert.equal(done.expeditions.roster.rat,undefined);
+  assert.equal(done.aether,base.aether);
+});
+test('three active trips max; shard acceleration never reduces more than half and does not reroll',()=>{
+  let p=fresh();
+  const offers=p.expeditions.offers;
+  p=dispatch(p,offers[0].id,['rat'],200,()=>0);
+  p=dispatch(p,offers[1].id,['wisp'],200,()=>0);
+  p=dispatch(p,offers[2].id,['golem'],200,()=>0);
+  const medium=p.expeditions.jobs[1],long=p.expeditions.jobs[2];
+  assert.equal(activeJobs(p.expeditions,200).length,3);
+  const filled=refresh(p,offers[0].deadline,()=>0);
+  assert.equal(dispatch(filled,filled.expeditions.offers[0].id,['treant'],offers[0].deadline),filled);
+  const sped=accelerate(p,medium.id,201);
+  assert.equal(sped.expeditions.jobs[1].end,medium.end-30*minute);
+  assert.equal(sped.expeditions.jobs[1].success,medium.success);
+  assert.equal(acceleration(sped.expeditions.jobs[1],201),0);
+  assert.equal(accelerate(sped,offers[0].id,201),sped);
+  assert.equal(acceleration(long,201),30*minute);
+  assert.equal(successChance({needs:{Strength:1}}, {}, ['golem']),100);
 });

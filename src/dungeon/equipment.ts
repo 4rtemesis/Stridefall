@@ -12,7 +12,7 @@ export const slots = [...armorSlots, 'ring', 'ring2'] as const;
 export type Slot = typeof slots[number];
 export const slotNames: Record<Slot, string> = { helmet: 'Head', chestguard: 'Chest', legguards: 'Legs', boots: 'Feet', ring: 'First ring', ring2: 'Second ring' };
 export const maxRecipeRank = 10;
-export const enchantingLevel = 5;
+export const enchantingLevel = 3;
 export const slotRequirement = (slot: Slot) => slot === 'ring' ? 4 : slot === 'ring2' ? 6 : 0;
 export const rarities = ['common', 'uncommon', 'rare', 'epic'] as const;
 export type Rarity = typeof rarities[number];
@@ -438,12 +438,19 @@ export function scrapWispReward(gear: Gear, random: () => number) {
   return scrapReward(2 * low + randomIndex(3 * high - 2 * low + 1, random));
 }
 
-export function inventoryItems(gear: Gear, slot?: Slot, rarity?: Rarity) {
+export function inventoryStatValue(gear:Gear,item:Item,stat:Attribute){
+  const owned=gear.owned[item.id];
+  if(!owned) return 0;
+  return (ownedItemStats(item,owned).find(([key])=>key===stat)?.[1]??0)
+    +(owned.enchantment?.stat===stat?owned.enchantment.level:0)
+    +(owned.recipe==='harmony'?(owned.recipeRank??1)*recipes.harmony.value:0);
+}
+export function inventoryItems(gear: Gear, slot?: Slot, rarity?: Rarity, stats:Attribute[]=[]) {
   const equipped = new Set(Object.values(gear.equipped));
   const target = slot === 'ring2' ? 'ring' : slot;
   return Object.keys(gear.owned).flatMap(id => {
     const item = catalogItem(id);
-    return item && !equipped.has(id) && (!target || item.slot === target) && (!rarity || item.rarity === rarity) ? [item] : [];
+    return item && !equipped.has(id) && (!target || item.slot === target) && (!rarity || item.rarity === rarity) && (!stats.length || stats.some(stat=>inventoryStatValue(gear,item,stat)>0)) ? [item] : [];
   });
 }
 

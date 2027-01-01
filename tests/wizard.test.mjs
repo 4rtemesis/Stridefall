@@ -255,3 +255,14 @@ test('baseline spell efficiency and Calm Mind opportunity cost across Spirit and
     assert.equal(cost,0);
   }
 });
+
+test('Mastery scales Wizard non-damage effects at the time of casting',()=>{
+  const base=wizard(),p={...base,attributes:{...base.attributes,abilityPower:10},rage:400};
+  const calm=spell(p,'calmMind').progress;
+  assert.equal(calm.calmUntil,16000);
+  const frozen=spell(p,'frostbolt').progress;
+  assert.equal(frozen.freeze.stacks,2);
+  const tuned=spell(p,'attunement').progress;
+  assert.deepEqual(tuned.attunement.powers,[2]);
+  assert.equal(criticalMultiplier(frozen,0,1),criticalMultiplier(p,0,1)*1.2);
+});

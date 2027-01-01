@@ -525,7 +525,7 @@ test('new enemy HP targets apply without resetting a saved campaign', () => {
   assert.equal(ownedSword.attributes.autoRage, 0);
   assert.equal(pendingPoints(ownedSword), 0);
   assert.equal(ownedSword.rage, 100);
-  assert.equal(balanceVersion, 30);
+  assert.equal(balanceVersion, 31);
   const migrated = migrateCampaign({ ...legacy, hp: 2n, xp: 20, essence: 9 });
   assert.equal(migrated.hp, 7n);
   assert.deepEqual(levelProgress(migrated.xp), { level: 2, xp: 10, required: 27 });
@@ -890,7 +890,7 @@ test('pre-rebalance purchases and training survive reload and use current combat
   };
   const p = migrateCampaign(JSON.parse(serializeCampaign(old)));
   assert.deepEqual(p.familiars,{...old.familiars,skeleton:{...old.familiars.skeleton,blade:true,bladeRank:1}});
-  assert.deepEqual(p.expeditions,old.expeditions);
+  assert.deepEqual(p.expeditions,{...old.expeditions,version:2});
   assert.equal(p.familiarQuantity,100);
   assert.equal(purchasedBladeRank(p.familiars.skeleton),1);
   const dragon = familiars.find(f=>f.id==='dragon');
@@ -907,7 +907,7 @@ test('pre-rebalance purchases and training survive reload and use current combat
   assert.equal(result.progress.essence-p.essence,p.hp);
   const reborn = ascend(p);
   assert.deepEqual(reborn.familiars,{});
-  assert.deepEqual(reborn.expeditions,old.expeditions);
+  assert.deepEqual(reborn.expeditions,{...old.expeditions,version:2});
 });
 
 test('offline familiar diagnostics leave batched damage, loot and Essence unchanged', () => {

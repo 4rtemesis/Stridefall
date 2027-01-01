@@ -19,7 +19,7 @@ import {
   equipTarget,
   fragmentRarities,
   gearBalance,
-  inventoryItems,
+  inventoryItems, inventoryStatValue, attributeIds, type Attribute,
   rarities,
   rarityColors,
   salvagePreview,
@@ -40,7 +40,7 @@ import {
   type Slot,
 } from '../dungeon/equipment';
 import { formatValue } from '../dungeon/format';
-import { previewEquipment, type Progress } from '../dungeon/progression';
+import { attributes, previewEquipment, type Progress } from '../dungeon/progression';
 import { Button, GearChoice, EquipmentTile, frames, ui } from './ArmoryKit';
 import { CharacterTab, PortraitChooser, type CharacterActions } from './CharacterTab';
 import { GearInspection } from './GearInspection';
@@ -209,6 +209,7 @@ export function EquipmentPanel(props: Props) {
   const [selected, select] = useState(initialItem);
   const [slot, filterSlot] = useState<Slot>();
   const [rarity, filterRarity] = useState<Rarity>();
+  const [statFilter,setStatFilter]=useState<Attribute[]>([]);
   const [ringTarget, chooseRing] = useState<Slot>();
   const [craftTarget, setCraftTarget] = useState<CraftTarget>({ rarity: 'common', slot: 'boots' });
   const [result, reveal] = useState<string>();
@@ -228,13 +229,14 @@ export function EquipmentPanel(props: Props) {
   const tileSize = Math.floor((bodyWidth - 6 * (columns - 1)) / columns);
   const inventory = useMemo(
     () =>
-      inventoryItems(gear, slot, rarity).sort(
+      inventoryItems(gear, slot, rarity,statFilter).sort(
         (a, b) =>
+          statFilter.reduce((sum,stat)=>sum+inventoryStatValue(gear,b,stat)-inventoryStatValue(gear,a,stat),0) ||
           Number(!!gear.owned[b.id].isNew) - Number(!!gear.owned[a.id].isNew) ||
           rarities.indexOf(b.rarity) - rarities.indexOf(a.rarity) ||
           a.name.localeCompare(b.name),
       ),
-    [gear, slot, rarity],
+    [gear, slot, rarity,statFilter],
   );
   const salvage = useMemo(() => salvagePreview(gear, marked ? inventory.filter(item=>marked.includes(item.id)) : inventory), [gear, inventory, marked]);
   function mark(item:Item) {
@@ -293,7 +295,7 @@ export function EquipmentPanel(props: Props) {
   }
   function bulk() {
     const scope =
-      [slot && slotNames[slot], rarity && title(rarity)].filter(Boolean).join(' · ') || 'All inventory';
+      [slot && slotNames[slot], rarity && title(rarity),...statFilter.map(stat=>attributes[stat].name)].filter(Boolean).join(' · ') || 'All inventory';
     Alert.alert(
       'Salvage ' + salvage.count + ' ' + (salvage.count === 1 ? 'item?' : 'items?'),
       scope +
@@ -473,6 +475,9 @@ export function EquipmentPanel(props: Props) {
                     />
                   ))}
               </View>
+              <View style={ui.wrap}>{attributeIds.map(stat=><Button key={stat} label={attributes[stat].name} active={statFilter.includes(stat)} onPress={()=>{
+                setMarked(null);dismiss();setStatFilter(old=>old.includes(stat)?old.filter(x=>x!==stat):[...old,stat]);
+              }}/>)}</View>
               <View style={[ui.row, { marginBottom: 6 }]}>
                 <Text style={[ui.muted, ui.flex]} numberOfLines={1}>
                   {slot ? slotNames[slot] + ' · ' : ''}
@@ -504,7 +509,7 @@ export function EquipmentPanel(props: Props) {
                 style={ui.flex} data={inventory} numColumns={columns}
                 keyExtractor={entry => entry.id} nestedScrollEnabled
                 columnWrapperStyle={{ gap: 6 }} contentContainerStyle={{ gap: 6 }}
-                ListEmptyComponent={<Text style={ui.muted}>{slot || rarity ? 'No items match these filters.' : 'Find gear in battle or craft your first item.'}</Text>}
+                ListEmptyComponent={<Text style={ui.muted}>{slot || rarity || statFilter.length ? 'No items match these filters.' : 'Find gear in battle or craft your first item.'}</Text>}
                 renderItem={({ item: entry }) => (
                     <EquipmentTile
                       key={entry.id}
