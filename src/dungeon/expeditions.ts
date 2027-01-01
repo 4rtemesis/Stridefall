@@ -1,11 +1,14 @@
-import { scrapIncome } from './equipment.ts';
+import { enchantingLevel, scrapIncome } from './equipment.ts';
 import { runEarnings } from './echoes.ts';
 import { accessLevel, scrapReward } from './balance.ts';
 import type { FamiliarId } from './familiars.ts';
 import type { Progress } from './progression.ts';
 import { colors, type Color } from './runes.ts';
 
-export const expeditionLevel = 1;
+export const expeditionLevel = 3;
+export const expeditionsUnlocked = (gear?: Progress['gear']) => !!gear?.retainedExpeditions || accessLevel(gear)>=expeditionLevel;
+const rewardAvailable = (p:Progress,kind:Reward['kind']) =>
+  (kind !== 'dust' && kind !== 'shards') || accessLevel(p.gear)>=enchantingLevel;
 export const traits = ['Strength', 'Agility', 'Intellect', 'Stealth', 'Presence'] as const;
 export type Trait = (typeof traits)[number];
 type Attributes = Partial<Record<Trait, number>>;
@@ -137,7 +140,7 @@ export function generate(
   now: number,
   random: () => number,
 ): Mission {
-  const pool = templates.filter(([name]) => !board.offers.some((m) => m.name === name));
+  const pool = templates.filter(([name,,,kind]) => rewardAvailable(p,kind) && !board.offers.some((m) => m.name === name));
   const [name, description, keys, kind] = pick(pool, random);
   const hard =
     p.gear.highestDungeon >= rules.hardDungeon ||
@@ -197,9 +200,9 @@ export function generate(
   };
 }
 export function refresh(p: Progress, now: number, random = Math.random): Progress {
-  if (accessLevel(p.gear) < expeditionLevel) return p;
+  if (!expeditionsUnlocked(p.gear)) return p;
   const old = p.expeditions ?? newBoard();
-  const board = { ...old, offers: old.offers.filter((m) => m.deadline > now) };
+  const board = { ...old, offers: old.offers.filter((m) => m.deadline > now && rewardAvailable(p,m.reward.kind)) };
   for (let slot = 0; slot < rules.slots; slot++) {
     if ((board.refill[slot] ?? 0) > now || board.offers.some((m) => m.slot === slot)) continue;
     board.offers.push(generate(p, board, slot, now, random));
@@ -226,8 +229,8 @@ export function dispatch(
   const m = b?.offers.find((m) => m.id === id);
   if (
     !b ||
-    !m ||
-    accessLevel(p.gear) < expeditionLevel ||
+    !m || !rewardAvailable(p,m.reward.kind) ||
+    !expeditionsUnlocked(p.gear) ||
     now >= m.deadline ||
     !team.length ||
     team.length > rules.teamLimit ||
@@ -269,7 +272,7 @@ export function allocate(p: Progress, id: FamiliarId, key: Trait): Progress {
   if (
     !b ||
     !t ||
-    accessLevel(p.gear) < expeditionLevel ||
+    !expeditionsUnlocked(p.gear) ||
     !traits.includes(key) ||
     unspent(t) <= 0 ||
     teamStats(b.roster, [id])[key] >= rules.cap
@@ -281,7 +284,7 @@ export function allocate(p: Progress, id: FamiliarId, key: Trait): Progress {
 export function claim(p: Progress, id: number, now: number, infusionPrice: bigint): Progress {
   const b = p.expeditions,
     job = b?.jobs.find((j) => j.id === id);
-  if (!b || !job || job.end > now || accessLevel(p.gear) < expeditionLevel) return p;
+  if (!b || !job || job.end > now || !expeditionsUnlocked(p.gear)) return p;
   const roster = { ...b.roster };
   for (const f of job.team) roster[f] = award(roster[f], share(job, job.team.length, job.success));
   const next = { ...p, expeditions: { ...b, roster, jobs: b.jobs.filter((j) => j.id !== id) } };
@@ -306,6 +309,7 @@ export function claim(p: Progress, id: number, now: number, infusionPrice: bigin
       break;
     }
     case 'buff':
+      next.expeditionBuffStarts = {...p.expeditionBuffStarts,[r.buff]:now};
       next.expeditionBuffs = {
         ...p.expeditionBuffs,
         [r.buff]: Math.max(now, p.expeditionBuffs?.[r.buff] ?? 0) + r.amount * minute,

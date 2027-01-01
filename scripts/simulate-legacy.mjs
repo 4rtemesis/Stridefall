@@ -2,10 +2,9 @@ import { affinityPercent, regionAffinity } from '../src/dungeon/affinities.ts';
 // Intermittent play. Use the actual shop, damage, encounter, wisp and offline code.
 import { familiarMetrics } from './familiar-metrics.mjs';
 import { away, claim, dispatch, refresh, successChance } from '../src/dungeon/expeditions.ts';
-import { canLearn } from '../src/dungeon/talents.ts';
 import { addEchoes, prestigeLevel, prestigeThreshold, permanentPower, legacyThresholds } from '../src/dungeon/balance.ts';
 import { changeGear, itemById } from '../src/dungeon/equipment.ts';
-import { advanceFamiliarAttacks, nextBlade, familiars, familiarOffer } from '../src/dungeon/familiars.ts';
+import { shopFamiliars, advanceFamiliarAttacks, nextBlade, familiars, familiarOffer } from '../src/dungeon/familiars.ts';
 import { simulateOffline } from '../src/dungeon/offline.ts';
 import { abilities, abilityReady, allocatePoint, ascend, beginNextRun, buyUpgrade, catchWisp, combatInterval,
   currentEncounter, levelProgress, pendingPoints, prestigeReward, resolveAttack, startCampaign, strike, upgradeCost } from '../src/dungeon/progression.ts';
@@ -34,9 +33,6 @@ const dragonCost = familiars.find(f => f.id === 'dragon').unlockCost;
 const stamp = () => (now/day).toFixed(2) + 'd D' + (p.dungeonIndex+1) + 'F' + p.floorId;
 // Optional policy for the simulator only. Check the board once per session.
 function manageLegacy() {
-  for (const id of ['beacon','impact','overflow','fortune']) {
-    while (canLearn(p,id)) p = {...p,talents:{...p.talents,[id]:(p.talents?.[id]??0)+1}};
-  }
   p = refresh(p,now,random);
   if (!p.expeditions) return;
   for (const job of p.expeditions.jobs) {
@@ -71,7 +67,7 @@ function shop() {
   if (!firstAffordable && p.essence >= dragonCost) {
     firstAffordable=stamp(); console.log('Dragon affordable',firstAffordable);
   }
-  if (args.dragonFirst && !firstDragon && p.dungeonIndex >= 7 && p.essence >= dragonCost) {
+  if (args.dragonFirst && !firstDragon && p.essence >= dragonCost && shopFamiliars(p.familiars).some(f => f.id === 'dragon')) {
     const bought = buyUpgrade(p,{familiar:'dragon',quantity:1});
     metrics.purchase('dragon',p,bought,now);
     p=bought;
@@ -80,9 +76,9 @@ function shop() {
   }
   while(p.essence >= upgradeCost(p)) p = buyUpgrade(p,'weapon');
   const limit = upgradeCost(p) / budgetDivisor;
-  for (const f of [...familiars].reverse()) {
+  for (const f of shopFamiliars(p.familiars).reverse()) {
     const state = p.familiars[f.id];
-    if (!state?.level && f.index > p.dungeonIndex) continue;
+
     const budget = p.essence < limit ? p.essence : limit;
     const offer = familiarOffer(f,state?.level ?? 0,'max',budget,p.expeditions?.roster[f.id]?.rank);
     if (offer.count) {
@@ -118,11 +114,7 @@ function hit(action) {
   if (action==='ultimate') {
     chargesUsed++;
     ultimateDamage+=result.damageDealt;
-    if (p.talents?.overflow && p.hp && move.damage>result.damageDealt) {
-      const extra=strike(p,move.damage-result.damageDealt,false,now,random);
-      p=extra.progress;
-      ultimateDamage+=extra.damageDealt;
-    }
+
   }
 }
 const milestones = args.milestones?.split(',').map(Number);
@@ -164,7 +156,7 @@ outer: for (let session=0;session<days*sessions;session++) {
   if (check()) break;
   shop();
   if (args.trips) manageLegacy();
-  let auto = now+combatInterval(p,now), tap=now+500, wisp=now+wispDelay(random)*(1-0.05*(p.talents?.beacon??0));
+  let auto = now+combatInterval(p,now), tap=now+500, wisp=now+wispDelay(random);
   const remainder={};
   const end=now+duration;
   for (;now<end;now+=200) {
@@ -172,7 +164,7 @@ outer: for (let session=0;session<days*sessions;session++) {
     if (now-lastShop>=10000) shop();
     if (now>=wisp) {
       if(random()<0.8) p=catchWisp(p,rollWisp(random),now,random);
-      wisp=now+wispDelay(random)*(1-0.05*(p.talents?.beacon??0));
+      wisp=now+wispDelay(random);
     }
     const kind=currentEncounter(p).enemy.kind;
     if(kind==='guardian') firstGuardian ??= now;

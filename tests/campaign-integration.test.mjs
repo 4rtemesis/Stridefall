@@ -84,9 +84,9 @@ test('taps, character auto-attacks, and a familiar batch resolve independently',
     attack(provider, boss, 'auto'),
     attack(provider, boss, { familiarHits: { rat: 1, wisp: 1 } }),
   ]);
-  assert.deepEqual(results.map(result => result.damage), [4n, 4n, 302n]);
+  assert.deepEqual(results.map(result => result.damage), [4n, 4n, 122n]);
   assert.deepEqual(results.map(result => result.progress.rage), [1, 5, 5]);
-  assert.equal((await loadDungeon(provider)).progress.hp, 9690n);
+  assert.equal((await loadDungeon(provider)).progress.hp, 9870n);
 });
 
 test('Auto-Cast and manual Crush share rage and pause while inactive', async (t) => {
@@ -112,8 +112,8 @@ test('Auto-Cast and manual Crush share rage and pause while inactive', async (t)
     attack(provider, configured, 'crush'),
     attack(provider, configured, 'autoCast'),
   ]);
-  assert.deepEqual(results.map(result => result.progress.rage), [50, 30, 10]);
-  assert.deepEqual(results.map(result => result.damageDealt), [10n, 10n, 10n]);
+  assert.deepEqual(results.map(result => result.progress.rage), [50, 50, 50]);
+  assert.deepEqual(results.map(result => result.damageDealt), [10n, 0n, 0n]);
   assert.deepEqual((await loadDungeon(provider)).progress.autoCastBySlot, { 0: 'available' });
 });
 
@@ -157,7 +157,7 @@ test('prestige atomically resets progression and the step wallet, including an i
   const result = await prestigeDungeon(provider, resumed.progress, 1500);
   assert.equal(result.ascended, true);
   assert.equal(result.charge, 0);
-  assert.deepEqual(result.progress, { ...startCampaign(3, 20 + echoesFor(100000000n)), discoveredFamiliars:['rat','wisp'], rememberedSlots: resumed.progress.rememberedSlots ?? resumed.progress.abilitySlots, autoCastBySlot: {}, prestigeUnlocked: true, gear: { ...resumed.progress.gear, prestigeLevel: result.progress.gear.prestigeLevel }, lifetime: { kills: 0, damage: 0n, taps: 0, prestiges: 1 } });
+  assert.deepEqual(result.progress, { ...startCampaign(3, 20 + echoesFor(100000000n)), discoveredFamiliars:['rat','wisp'], classLoadouts:{warrior:resumed.progress.rememberedSlots ?? resumed.progress.abilitySlots}, rememberedSlots: resumed.progress.rememberedSlots ?? resumed.progress.abilitySlots, autoCastBySlot: {}, prestigeUnlocked: true, gear: { ...resumed.progress.gear, prestigeLevel: result.progress.gear.prestigeLevel }, lifetime: { kills: 0, damage: 0n, taps: 0, prestiges: 1 } });
   assert.equal((await prestigeDungeon(provider, resumed.progress, 1500)).ascended, false);
 
   const stale = await creditSteps(provider, startedAt, 250, [{ start: startedAt, steps: 7000 }]);
@@ -365,7 +365,7 @@ test('walking after the Legacy unlock funds one persistent puzzle and banks its 
   assert.equal(await existingRuneWindow(provider),undefined);
   await getTrackingWindow(provider,100);
   await creditSteps(provider,100,200,[{start:100,steps:8000}]);
-  seedProgress(provider,startCampaign(1,1000000));
+  seedProgress(provider,startCampaign(1,100000000));
   assert.equal((await loadDungeon(provider,1000)).runeChargeUnits,0);
   await creditSteps(runeWallet(provider),1000,2000,[{start:1000,steps:6000}]);
   await Promise.all([startPuzzle(provider,0),startPuzzle(provider,0)]);
@@ -415,8 +415,8 @@ test('v14 gold, armor, rings, enchantment access and HP migrate idempotently', a
   const p=migrateCampaign(old);
   assert.equal(p.essence,617n);
   assert.equal(p.hp,currentEncounter(p).enemy.hp/2n);
-  assert.equal(p.gear.prestigeLevel,0);
-  assert.equal(p.gear.retainedLevel,5);
+  assert.equal(p.gear.prestigeLevel,1);
+  assert.equal(p.gear.retainedLevel,6);
   assert.equal(p.prestigeBonus,150);
   assert.equal(p.gear.equipped.legguards,legs);
   assert.equal(p.gear.equipped.ring,undefined);
@@ -436,7 +436,7 @@ test('offline time and walking add to the same rune attempt without crediting th
   await loadDungeon(provider);
   now += 8 * hour;
   assert.equal((await loadDungeon(provider)).runeChargeUnits, 0);
-  seedProgress(provider, startCampaign(1,1000000));
+  seedProgress(provider, startCampaign(1,100000000));
   assert.equal((await loadDungeon(provider)).runeChargeUnits, 0);
   const unlocked = now;
   await pauseDungeon(provider);
@@ -579,7 +579,7 @@ test('a persisted expedition survives rebirth and two claim attempts credit one 
   const {expeditionAction}=await import('../src/dungeon/save.ts');
   const provider='expedition-ledger';
   await loadDungeon(provider);
-  seedProgress(provider,{...startCampaign(1,1000000),prestigeUnlocked:true,runEssence:20000000n,familiars:{rat:{level:1,enhancements:[]}}});
+  seedProgress(provider,{...startCampaign(1,100000000),prestigeUnlocked:true,runEssence:20000000n,familiars:{rat:{level:1,enhancements:[]}}});
   const initial=(await loadDungeon(provider)).progress;
   const offer=initial.expeditions.offers[0];
   Object.assign(offer,{minutes:10,needs:{Stealth:9},xp:120,reward:{kind:'shards',amount:1}});
@@ -605,54 +605,34 @@ test('a persisted expedition survives rebirth and two claim attempts credit one 
   assert.equal(final.charge,0);
 });
 
-test('talent ranks are permanent, gated and charged once, and overkill stops after one enemy',async t=>{
-  t.mock.method(Date,'now',()=>1000);
-  const {learnTalent}=await import('../src/dungeon/save.ts');
-  const {talentPoints}=await import('../src/dungeon/talents.ts');
-  const provider='talents';
+test('retired talents disappear on load and grant neither ultimate damage nor overflow',async t=>{
+  t.mock.method(Date,'now',()=>5000);
+  const provider='retired-talents';
   await loadDungeon(provider);
-  seedProgress(provider,{...startCampaign(1,1000000),prestigeUnlocked:true,runEssence:20000000n});
-  assert.equal((await learnTalent(provider,'overflow',0)).talents,undefined);
-  await Promise.all([learnTalent(provider,'impact',0),learnTalent(provider,'impact',0)]);
-  assert.equal(talentPoints((await loadDungeon(provider)).progress),3);
-  await learnTalent(provider,'impact',1);
-  await learnTalent(provider,'impact',2);
-  const p=await learnTalent(provider,'overflow',0);
-  assert.equal(talentPoints(p),0);
-  assert.equal((await learnTalent(provider,'fortune',0)).talents.fortune,undefined);
+  seedProgress(provider,{...startCampaign(),balanceVersion:28,talents:{impact:3,overflow:1,beacon:2,fortune:3},aether:17});
+  const {progress:p}=await loadDungeon(provider);
+  assert.equal(p.talents,undefined);
+  assert.equal(p.aether,17);
   const {startedAt}=await getTrackingWindow(provider,0);
   await creditSteps(provider,startedAt,1000,[{start:0,steps:1000}]);
   const hit=await attack(provider,p,'ultimate');
-  assert.equal(hit.charge,0);
-  const {permanentPower}=await import('../src/dungeon/balance.ts');
-  assert.equal(hit.damage,BigInt(Math.round(16000*permanentPower(1000000))));
-  assert.equal(hit.progress.encounterId,'3');
-  assert.equal(hit.progress.lifetime.kills,2);
-  assert.equal(hit.progress.essence,21n);
-  const reborn=await prestigeDungeon(provider,hit.progress,0);
-  assert.equal(reborn.ascended,true);
-  assert.deepEqual(reborn.progress.talents,p.talents);
-  assert.equal(talentPoints(reborn.progress),0);
+  assert.equal(hit.damage,10000n);
+  assert.equal(hit.progress.lifetime.kills,1);
 });
 
-test('Legacy 4 begins shard accrual and Rhythm only accelerates time after investment',async t=>{
-  const {learnTalent}=await import('../src/dungeon/save.ts');
+test('Legacy 5 begins shard accrual at the base rate',async t=>{
   let now=5000;
   t.mock.method(Date,'now',()=>now);
   const provider='talent-shards';
   await loadDungeon(provider);
-  seedProgress(provider,startCampaign(1,1000000));
+  seedProgress(provider,startCampaign(1,100000000));
   assert.equal((await loadDungeon(provider)).runeChargeUnits,0);
   now+=14400000;
   assert.equal((await loadDungeon(provider)).runeChargeUnits,2000);
-  seedProgress(provider,startCampaign(1,1000000));
-  await learnTalent(provider,'beacon',0);
-  await learnTalent(provider,'beacon',1);
-  await learnTalent(provider,'rhythm',0);
-  await learnTalent(provider,'rhythm',1);
+  seedProgress(provider,startCampaign(1,100000000));
   now+=14400000;
-  assert.equal((await loadDungeon(provider)).runeChargeUnits,4400);
-  assert.equal((await loadDungeon(provider)).runeChargeUnits,4400);
+  assert.equal((await loadDungeon(provider)).runeChargeUnits,4000);
+  assert.equal((await loadDungeon(provider)).runeChargeUnits,4000);
 });
 
 test('Blood Frenzy and a queued tick settle the same enemy once, even across a reload', async t => {
@@ -690,4 +670,37 @@ test('queued forge taps spend once, preserve unrelated balances and keep the cos
   assert.equal(progress.aether,77);
   assert.equal(progress.gear.portrait,'frost');
   assert.equal(ascend({...progress,prestigeUnlocked:true,runEssence:1000000000n}).gear.portrait,'frost');
+});
+
+test('projected Rogue unlock commits once and persists the chosen class after a reload',async t=>{
+  t.mock.method(Date,'now',()=>10000);
+  const provider='choose-rogue';
+  await loadDungeon(provider);
+  const p={...startCampaign(1,9950),runEssence:100000000n,prestigeUnlocked:true};
+  seedProgress(provider,p);
+  assert.equal((await loadDungeon(provider)).progress.classId,'warrior');
+  const results=await Promise.all([prestigeDungeon(provider,p,0,'rogue'),prestigeDungeon(provider,p,0,'wizard')]);
+  assert.deepEqual(results.map(r=>r.ascended),[true,false]);
+  const restored=(await loadDungeon(provider)).progress;
+  assert.equal(restored.classId,'rogue');
+  assert.equal(restored.lifetime.prestiges,1);
+  assert.equal(restored.prestigeBonus,9950+echoesFor(p.runEssence));
+  assert.deepEqual(restored.abilitySlots,[null,null,'sinister',null,null]);
+});
+
+test('unsettled legacy Rhythm income transfers once and only base shard income continues',async t=>{
+  let now=10000;
+  t.mock.method(Date,'now',()=>now);
+  const provider='rhythm-migration';
+  await loadDungeon(provider);
+  const old={...startCampaign(1,100000000),balanceVersion:28,talents:{rhythm:2},rhythmSince:[now,now]};
+  seedProgress(provider,old);
+  // Start the legacy shard wallet, then restore the pre-upgrade campaign row.
+  await loadDungeon(provider);
+  seedProgress(provider,old);
+  now+=14400000;
+  assert.equal((await loadDungeon(provider)).runeChargeUnits,2400);
+  assert.equal((await loadDungeon(provider)).runeChargeUnits,2400);
+  now+=14400000;
+  assert.equal((await loadDungeon(provider)).runeChargeUnits,4400);
 });

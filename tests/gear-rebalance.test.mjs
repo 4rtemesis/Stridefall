@@ -33,7 +33,7 @@ test('allocation opens at ten, equipment works earlier, and rebirth resets point
   assert.equal(p.attributes.critical,50);
   assert.equal(pendingPoints(p),1);
   const gear=equip(p.gear,'common/chestguard/damage');
-  const next=ascend({...p,gear,runEssence:500272775n});
+  const next=ascend({...p,gear,runEssence:500272775000000n});
   assert.equal(pendingPoints(next),0);
   assert.equal(next.attributes.critical,0);
   assert.equal(effectiveAttributes(next).damage,6);
@@ -97,7 +97,7 @@ test('every guardian rolls 50%, final bosses guarantee both rewards and normals 
     assert.equal(rarityUnlocked(gear,elite),normal===elite);
     assert.ok(rollLoot(gear,'ordinary',()=>0,d,2).id.startsWith(normal+'/'));
     assert.ok(rollLoot(gear,'guardian',()=>0.499,d,1).id.startsWith(elite+'/'));
-    const miss=rollLoot(gear,'guardian',()=>0.5,d,1,1);
+    const miss=rollLoot(gear,'guardian',()=>0.5,d,1);
     assert.equal(miss.id,undefined);
     assert.ok(miss.scraps>0);
     assert.deepEqual(miss.fragments,elite==='common' ? undefined : {[elite]:1});

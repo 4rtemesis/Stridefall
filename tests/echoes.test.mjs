@@ -6,7 +6,6 @@ import { echoesFor, referenceEssence, runEarnings } from '../src/dungeon/echoes.
 import { startGear, changeGear, collect, slotUnlocked } from '../src/dungeon/equipment.ts';
 import { simulateOffline } from '../src/dungeon/offline.ts';
 import { ascend, buyUpgrade, catchWisp, migrateCampaign, resolveAttack, serializeCampaign, startCampaign, strike } from '../src/dungeon/progression.ts';
-import { talentPoints } from '../src/dungeon/talents.ts';
 
 const reload = p => migrateCampaign(JSON.parse(serializeCampaign(p)));
 
@@ -18,16 +17,16 @@ test('sixth root is exact for all campaign budgets, including the final boss', (
       for (const enemy of floor.encounters) earned += enemy.hp;
     }
     const reward = BigInt(echoesFor(earned));
-    const target = earned * 150n ** 6n;
+    const target = earned * 15n ** 6n;
     assert.ok(reward ** 6n * referenceEssence <= target);
     assert.ok((reward + 1n) ** 6n * referenceEssence > target);
   }
-  assert.equal(prestigeLevel(echoesFor(earned)), 10);
-  assert.equal(prestigeThreshold(11), undefined);
+  assert.equal(prestigeLevel(echoesFor(earned)), BigInt(echoesFor(earned)).toString().length-2);
+  assert.equal(prestigeThreshold(12), 10**13);
 });
 
 test('Rebirth opens exactly at 100 and spending, saving and rebirthing preserve the correct balances', () => {
-  const required = (referenceEssence * 100n ** 6n + 150n ** 6n - 1n) / 150n ** 6n;
+  const required = (referenceEssence * 100n ** 6n + 15n ** 6n - 1n) / 15n ** 6n;
   const locked = strike({ ...startCampaign(), runEssence: required - 2n, essence: 10000n }, 1n).progress;
   assert.equal(locked.pendingPrestige, 99);
   assert.equal(ascend(locked), locked);
@@ -39,7 +38,6 @@ test('Rebirth opens exactly at 100 and spending, saving and rebirthing preserve 
   const fresh = ascend(reload(ready));
   assert.equal(fresh.prestigeBonus, 100);
   assert.equal(fresh.runEssence, 0n);
-  assert.equal(talentPoints(fresh), 0);
   const next = ascend(strike(fresh, 1n).progress);
   assert.equal(next.prestigeBonus, 100 + echoesFor(1n));
   assert.equal(next.prestigeUnlocked, true);
@@ -47,7 +45,7 @@ test('Rebirth opens exactly at 100 and spending, saving and rebirthing preserve 
 
 test('banked power applies once to weapon, inherited familiar damage, abilities, bleed and offline combat', () => {
   for (const n of [0,100,150,200,500,1000,10000,100000,1000000]) assert.equal(permanentPower(n), 1+n/100);
-  const gear = changeGear(collect(startGear(1), { id:'ring/caller', scraps:0 }), 'equip', 'ring/caller');
+  const gear = changeGear(collect(startGear(4), { id:'ring/caller', scraps:0 }), 'equip', 'ring/caller');
   assert.equal(gear.equipped.ring, 'ring/caller');
   const p = { ...startCampaign(), gear, weaponUpgrades: 11, xp:100000, rage:100, hp:10n**20n,
     abilitySlots:['crush','rupture','bloodFrenzy'], familiars:{rat:{level:1, enhancements:[]}} };
@@ -73,25 +71,21 @@ test('migration retains old access and points, then grants only levels above the
     runEssence:referenceEssence, pendingPrestige:10, prestigeUnlocked:true, aether:55};
   const p = reload(old);
   assert.deepEqual(reload(p),p);
-  assert.equal(p.pendingPrestige,150);
+  assert.equal(p.pendingPrestige,15);
   assert.equal(p.prestigeBonus,3000);
-  assert.equal(p.gear.prestigeLevel,1);
-  assert.equal(accessLevel(p.gear),4);
+  assert.equal(p.gear.prestigeLevel,2);
+  assert.equal(accessLevel(p.gear),5);
   assert.ok(slotUnlocked(p.gear,'ring2'));
-  assert.equal(talentPoints(p),2);
   const again = ascend(p);
   assert.equal(again.aether,55);
-  assert.equal(talentPoints(again),2);
   const bank = ascend({...again,...runEarnings(again,10n**120n)});
-  assert.equal(bank.gear.prestigeLevel,10);
-  assert.equal(talentPoints(bank),8);
-  assert.equal(talentPoints(ascend({...bank,...runEarnings(bank,referenceEssence)})),8);
+  assert.equal(bank.gear.prestigeLevel,prestigeLevel(bank.prestigeBonus));
   assert.deepEqual(reload(bank),bank);
   assert.equal(reload({...startCampaign(),balanceVersion:17,prestigeUnlocked:true}).prestigeUnlocked,true);
 });
 
 test('offline strikes and Essence wisps can open Rebirth without banking rewards', () => {
-  const p = {...startCampaign(), runEssence:43919694n, pendingPrestige:99};
+  const p = {...startCampaign(), runEssence:(referenceEssence*100n**6n-1n)/15n**6n, pendingPrestige:99};
   const away = simulateOffline(p,0,5000,() => 0.99);
   assert.ok(away.summary.prestige > 0);
   for (const next of [away.progress,catchWisp(p,'essence',1000)]) {
@@ -105,15 +99,12 @@ test('offline strikes and Essence wisps can open Rebirth without banking rewards
 test('a single bank can unlock all implemented features, while potential alone grants nothing', () => {
   const p = startCampaign();
   const ready = {...p,...runEarnings(p,referenceEssence * 10000n ** 6n)};
-  assert.equal(talentPoints(ready),0);
   assert.equal(slotUnlocked(ready.gear,'ring'),false);
   const banked = ascend(ready);
-  assert.equal(banked.prestigeBonus,1500000);
+  assert.equal(banked.prestigeBonus,150000);
   assert.equal(banked.gear.prestigeLevel,4);
   assert.equal(slotUnlocked(banked.gear,'ring'),true);
-  assert.equal(slotUnlocked(banked.gear,'ring2'),true);
-  assert.equal(talentPoints(banked),4);
-  assert.equal(talentPoints(ascend({...banked,...runEarnings(banked,referenceEssence)})),4);
+  assert.equal(slotUnlocked(banked.gear,'ring2'),false);
 });
 
 test('v23 saves rescale remaining HP once and recalculate only unbanked Echoes', () => {
@@ -128,7 +119,7 @@ test('v23 saves rescale remaining HP once and recalculate only unbanked Echoes',
   assert.equal(next.weaponUpgrades, 8);
   assert.equal(next.essence, 104n);
   assert.equal(next.runEssence, referenceEssence);
-  assert.equal(next.pendingPrestige, 150);
+  assert.equal(next.pendingPrestige, 219);
   assert.equal(next.prestigeBonus, bank);
   assert.deepEqual(reload(next), next);
   assert.equal(reload({...saved, hp: 0n}).hp, 0n);

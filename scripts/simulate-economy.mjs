@@ -1,5 +1,5 @@
 import { weaponBalance } from '../src/dungeon/balance.ts';
-import { familiars, familiarOffer, nextBlade, purchasedBladeRank, unmodifiedDps } from '../src/dungeon/familiars.ts';
+import { shopFamiliars, familiars, familiarOffer, nextBlade, purchasedBladeRank, unmodifiedDps } from '../src/dungeon/familiars.ts';
 import { ascend, buyUpgrade, startCampaign, currentEncounter, beginNextRun, strike, upgradeCost, familiarCombatStats, resolveAttack, expectedCritPower, critOdds, criticalChance, combatInterval } from '../src/dungeon/progression.ts';
 import { changeGear, collect, armorSlots } from '../src/dungeon/equipment.ts';
 
@@ -43,7 +43,7 @@ function shop(initial, strategy, taps, log) {
       if (score > (best?.score ?? 0)) best = { action, category, cost, score };
     }
     offer('weapon','infusion',upgradeCost(p), Number(2n ** BigInt(p.weaponUpgrades)) * hits);
-    for (const f of familiars.slice(0,p.dungeonIndex+1)) {
+    for (const f of shopFamiliars(p.familiars)) {
       const state = p.familiars[f.id], level = state?.level ?? 0;
       const dps = Number(unmodifiedDps(f,state));
       const value = 1;
@@ -150,6 +150,17 @@ function references() {
       packcaller:{...p, gear:changeGear(collect({...p.gear,prestigeLevel:4},{id:'ring/caller',scraps:0}),'equip','ring/caller')},
       wildstalkerPackcaller:{...p,gear}, expedition:{...p,expeditions:{roster:{dragon:{rank:10}}},expeditionBuffs:{companionship:60000}},
     };
+    // Give specialized builds the same total budget, reserving some Essence for the selected blade.
+    for (const f of familiars) {
+      let specialized = shop({...startCampaign(),essence:budget*9n/10n,dungeonIndex:7},'efficiency',5,newLog());
+      specialized = {...specialized,essence:specialized.essence+budget/10n};
+      for (;;) {
+        const next = buyUpgrade(specialized,{familiar:f.id,blade:true});
+        if (next===specialized) break;
+        specialized=next;
+      }
+      if (specialized.familiars[f.id]?.blade) variants[f.id+'Blade']=buyUpgrade(specialized,{familiar:f.id,equipBlade:true});
+    }
     rows[budget] = { ...snapshot(p,5), sensitivity:Object.fromEntries(Object.entries(variants).map(([key,v]) => {
       const active = sources(v,5), idle = [active[0], active[1],0];
       return [key,{active:shares(active),idle:shares(idle),dps:round(active.reduce((a,b)=>a+b))}];

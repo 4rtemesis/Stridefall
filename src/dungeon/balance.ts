@@ -16,6 +16,14 @@ export const combatBalance = {
   ultimateMultiplier: 10_000,
 };
 
+export const resourceGcdMs = { mana:1000, rage:800, energy:600 };
+export const wizardBalance = { manaPerSpirit:5, fixedCostShare:0.5, referenceMana:200, calmMultiplier:0.5, calmDuration:8000 };
+export const statusRules = {
+  burn:{duration:6000,interval:1000}, freeze:{duration:10000},
+  bleed:{duration:12000,interval:2000}, poison:{duration:15000,interval:1000},
+  curse:{duration:18000,interval:2000},
+};
+
 export const stepsPerCharge = 1000;
 
 export const weaponBalance = {
@@ -30,16 +38,17 @@ export const weaponBalance = {
 export const familiarEconomy = {
   base: {
     rat:       { unlockCost: 200n, baseDps: 1n },
-    wisp:      { unlockCost: 100_000n, baseDps: 100n },
-    golem:     { unlockCost: 100_000_000n, baseDps: 66_000n },
-    treant:    { unlockCost: 100_000_000_000n, baseDps: 30_000_000n },
-    skeleton:  { unlockCost: 100_000_000_000_000n, baseDps: 11_000_000_000n },
-    fae:       { unlockCost: 100_000_000_000_000_000n, baseDps: 5_000_000_000_000n },
-    demon:     { unlockCost: 100_000_000_000_000_000_000n, baseDps: 1_900_000_000_000_000n },
-    dragon:    { unlockCost: 100_000_000_000_000_000_000_000n, baseDps: 1_000_000_000_000_000_000n },
+    wisp:      { unlockCost: 100_000n, baseDps: 40n },
+    golem:     { unlockCost: 100_000_000n, baseDps: 2_600n },
+    treant:    { unlockCost: 100_000_000_000n, baseDps: 300_000n },
+    skeleton:  { unlockCost: 100_000_000_000_000n, baseDps: 22_000_000n },
+    fae:       { unlockCost: 100_000_000_000_000_000n, baseDps: 2_100_000_000n },
+    demon:     { unlockCost: 100_000_000_000_000_000_000n, baseDps: 196_000_000_000n },
+    dragon:    { unlockCost: 100_000_000_000_000_000_000_000n, baseDps: 17_200_000_000_000n },
   },
   bladeLevel: 100,
-  bladeCostPercent: 100n,
+  lateEnhancementMultiplier: 4,
+  bladeCostPercent: 150n,
   lateLevelCostGrowth: { numerator: 11n, denominator: 10n },
   levelCostGrowth: { numerator: 23n, denominator: 20n },
 };
@@ -63,7 +72,7 @@ export function damageUpgradeCost(base: bigint, rank: number, growth = damageUpg
 
 export const prestigeBalance = {
   rebirthUnlock: 100,
-  referenceReward: 150,
+  referenceReward: 15,
   damageBasisPoints: 100,
 };
 
@@ -78,26 +87,23 @@ export const enemyHealthBalance = {
   bossMultiplier: 10,
 };
 
-export const legacyThresholds = [
-  0, 1_000, 10_000, 100_000, 1_000_000, 100_000_000,
-  10_000_000_000, 10 ** 12, 10 ** 14, 10n ** 17n, 10n ** 20n,
-] as const;
-export const prestigeThreshold = (level: number): Echoes | undefined => legacyThresholds[level];
+export const legacyThresholds = Array.from({length:12}, (_, i) => i ? 10 ** (i+1) : 0);
+export const prestigeThreshold = (level: number): Echoes | undefined => Number.isSafeInteger(level) && level>=0 ? level===0 ? 0 : exactEchoes(10n ** BigInt(level+1)) : undefined;
 export type Echoes = number | bigint;
 export const exactEchoes = (value: bigint): Echoes =>
   value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER) ? Number(value) : value;
 export const addEchoes = (left: Echoes, right: Echoes) => exactEchoes(BigInt(left) + BigInt(right));
-export const prestigeLevel = (echoes: Echoes) => legacyThresholds.filter(value => echoes >= value).length - 1;
+export const prestigeLevel = (echoes: Echoes) => Math.max(0,BigInt(echoes).toString().length-2);
 export function nextPrestigeMilestone(projected: Echoes) {
   const level = prestigeLevel(projected);
   const next = prestigeThreshold(level + 1);
   if (next === undefined) return undefined;
-  const floor = BigInt(legacyThresholds[level]);
+  const floor = BigInt(prestigeThreshold(level)!);
   const remaining = BigInt(next) - BigInt(projected);
   const percent = Number((BigInt(projected) - floor) * 10000n / (BigInt(next) - floor)) / 100;
   return { level: level + 1, next, remaining, percent };
 }
-// Old saves can retain feature access and talent budgets above their displayed milestone.
+// Old saves can retain feature access above their displayed milestone.
 export const accessLevel = (gear?: { prestigeLevel: number; retainedLevel?: number }) =>
   Math.max(gear?.prestigeLevel ?? 0, gear?.retainedLevel ?? 0);
 export const echoPowerUnits = (echoes: Echoes) => 10_000n + BigInt(echoes) * BigInt(prestigeBalance.damageBasisPoints);
@@ -122,6 +128,23 @@ export function roundShopCost(cost: bigint) {
   const exponent = 3 * Math.floor((cost.toString().length - 2) / 3);
   const unit = 10n ** BigInt(exponent);
   return roundRatio(cost, unit) * unit;
+}
+
+// Search from the coarsest decimal grid. At each precision prefer rounding up.
+export function roundEconomyPrice(numerator: bigint, denominator = 1n) {
+  if (numerator <= denominator) return numerator ? 1n : 0n;
+  let unit = 10n ** BigInt((numerator / denominator).toString().length - 1);
+  for (; unit >= 1n; unit /= 10n) {
+    for (const step of [unit, unit / 2n]) {
+      if (!step) continue;
+      const priceUnit = denominator * step;
+      const up = (numerator + priceUnit - 1n) / priceUnit * step;
+      if (up * denominator * 100n <= numerator * 110n) return up;
+      const down = up - step;
+      if (down * denominator * 100n >= numerator * 95n) return down;
+    }
+  }
+  return roundRatio(numerator, denominator);
 }
 
 // Round the charged amount to the same hundredth of a unit shown in Infusion.

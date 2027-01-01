@@ -36,7 +36,7 @@ test('the armor variants include exactly one set per attribute pair', () => {
 
 test('recipes spend colored dust once and favourites and equipped items survive salvage', () => {
  const id=items[0].id;
- let gear=collect(startGear(4),{id,scraps:3});
+ let gear=collect(startGear(5),{id,scraps:3});
  gear={...gear,runes:{...gear.runes,crimson:50,azure:35}};
  assert.equal(changeGear(gear,{recipe:'flurry'},id),gear);
  gear=changeGear(gear,'equip',id);
@@ -133,7 +133,7 @@ test('bloodreaver pays rage before generating it, and stormbringer iterates genu
 });
 
 test('Archon changes affordability, Spellblade distinguishes autocast and Overlord repeats once', () => {
-  const archon = atBoss({ rage: 30, autoCastBySlot: { 0: 'available' }, gear: changeGear(collect(startGear(1), {id:'ring/archon',scraps:0}), 'equip', 'ring/archon') });
+  const archon = atBoss({ rage: 30, autoCastBySlot: { 0: 'available' }, gear: changeGear(collect(startGear(4), {id:'ring/archon',scraps:0}), 'equip', 'ring/archon') });
   assert.equal(abilityCost(archon, 'crush'), 40);
   assert.equal(abilityReady(archon, 'crush', 0), false);
   assert.equal(nextAutoCast(archon, 0), undefined);
@@ -189,7 +189,7 @@ test('wisp probabilities, XP level-up and Aether amounts follow their configured
   const next = catchWisp({ ...p, xp: required - 1 }, 'xp', 0);
   assert.equal(next.xp, required - 1 + Math.round(required / 10));
   assert.equal(pendingPoints(next), 0);
-  assert.equal(next.abilitySlots[0], 'crush');
+  assert.equal(next.abilitySlots[2], 'crush');
   for (const [roll, expected] of [[0, 1], [0.5, 2], [0.99, 3]]) {
     assert.equal(catchWisp(p, 'aether', 0, () => roll).aether, expected);
   }
@@ -267,7 +267,7 @@ test('attack sets handle rage, crit multipliers, familiar commands and streak re
 });
 
 test('ability and familiar sets retain distinct triggers and apply each damage multiplier once', () => {
-  const archon = changeGear(collect(startGear(1), {id:"ring/archon",scraps:0}), "equip", "ring/archon");
+  const archon = changeGear(collect(startGear(4), {id:"ring/archon",scraps:0}), "equip", "ring/archon");
   assert.equal(move(atBoss({gear:archon}), 'crush').damage, 480n);
   const finish = atBoss({gear:archon, hp:1n, abilitySlots:['execute']});
   assert.equal(abilityCost(finish,'execute'),100);
@@ -503,12 +503,12 @@ test('effect-only rings per tier, with working loot, Essence, opening and Bleed 
     for (const item of pool) assert.deepEqual(item.stats,{});
     assert.equal(canCraft({...startGear(),highestDungeon:20},{slot:'ring',rarity}),false);
   }
-  const wear = id => changeGear(collect(startGear(1),{id:'ring/'+id,scraps:0}),'equip','ring/'+id);
+  const wear = id => changeGear(collect(startGear(4),{id:'ring/'+id,scraps:0}),'equip','ring/'+id);
   const sample = gear => {
     const rolls = [0.8,0.025,0];
     return rollLoot(gear,'ordinary',()=>rolls.shift(),5);
   };
-  assert.equal(sample(startGear(1)).id,undefined);
+  assert.equal(sample(startGear(4)).id,undefined);
   assert.ok(sample(wear('fortune')).id);
   const p = {...startCampaign(), hp:1000n, weaponUpgrades:6};
   const gilded = {...p,gear:wear('gleaner')};
@@ -527,7 +527,7 @@ test('effect-only rings per tier, with working loot, Essence, opening and Bleed 
 
 test('First Light ends at 80% HP even when offline attacks are batched', () => {
   const id = 'ring/dawn';
-  const gear = changeGear(collect(startGear(1),{id,scraps:0}),'equip',id);
+  const gear = changeGear(collect(startGear(4),{id,scraps:0}),'equip',id);
   const enemy = campaignDungeon(1).floors[0].encounters[0];
   const initial = {...startCampaign(),gear,dungeonIndex:1,hp:enemy.hp,weaponUpgrades:6};
   // 26 opening swings at 80 damage, then 14 at 64.

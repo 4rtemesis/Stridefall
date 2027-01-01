@@ -3,7 +3,7 @@ import { familiarMetrics } from './familiar-metrics.mjs';
 import { rollWisp, wispDelay } from '../src/dungeon/wisps.ts';
 ﻿import { weaponBalance } from '../src/dungeon/balance.ts';
 import { readFileSync } from 'node:fs';
-import { advanceFamiliarAttacks, nextBlade, familiars, familiarOffer } from '../src/dungeon/familiars.ts';
+import { shopFamiliars, advanceFamiliarAttacks, nextBlade, familiars, familiarOffer } from '../src/dungeon/familiars.ts';
 import { changeGear, catalogItem } from '../src/dungeon/equipment.ts';
 import { simulateOffline } from '../src/dungeon/offline.ts';
 import { abilities, autoCastSlots, abilityReady, allocatePoint, ascend, familiarHitDamage, familiarUnit, beginNextRun, buyUpgrade, catchWisp, combatInterval, configureAutoCast, currentEncounter, levelProgress, migrateCampaign, nextAutoCast, pendingPoints, prestigeReward, resolveAttack, startCampaign, strike, upgradeCost } from '../src/dungeon/progression.ts';
@@ -66,10 +66,10 @@ function shop() {
     let best = 'weapon';
     const before = weaponDps(p);
     let score = (weaponDps({...p,weaponUpgrades:p.weaponUpgrades+1}) - before) / Number(price) * (strategy === 'weapon' ? 4 : 1);
-    for (const f of familiars) {
+    for (const f of shopFamiliars(p.familiars)) {
       const state = p.familiars[f.id];
       const level = state?.level ?? 0;
-      if (!level && f.index > p.dungeonIndex) continue;
+
       const offer = familiarOffer(f, level, 1, p.essence, p.expeditions?.roster[f.id]?.rank);
       const dps = Number(familiarHitDamage(p,f,clock)) / Number(familiarUnit) / f.interval;
       const weight = strategy === 'familiars' ? 4 : 1;

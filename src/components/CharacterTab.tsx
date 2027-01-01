@@ -17,7 +17,7 @@ import {
 import { formatValue } from '../dungeon/format';
 import {
   attributeCap,
-  effectiveAttributes, criticalChance, combatInterval, generatedResource, combatAutoRage, combatRageCapacity, masteryMultiplier, powerMultiplier, attacksPerSecond, rageCapacity,
+  energyRate, resourceName, manaRegen, effectiveAttributes, criticalChance, combatInterval, generatedResource, combatAutoRage, combatRageCapacity, masteryMultiplier, powerMultiplier, attacksPerSecond,
   attributes,
   attributeUnlock,
   levelProgress,
@@ -69,9 +69,9 @@ export function CharacterTab({
       case 'damage': return '+'+formatValue((powerMultiplier(stats.damage)-1)*100)+'% attack damage';
       case 'critical': return formatValue(criticalChance(p,clock))+'% critical chance';
       case 'haste': return (1000/combatInterval(p,clock)).toFixed(2)+' attacks/s (+'+Math.round(100*(attacksPerSecond(stats.haste)/attacksPerSecond(0)-1))+'%)';
-      case 'autoRage': return formatValue(generatedResource(combatAutoRage(p,clock),p))+' rage per auto';
+      case 'autoRage': return p.classId==='rogue' ? formatValue(energyRate(p,clock))+' energy/s' : p.classId === 'wizard' ? formatValue(manaRegen(p,clock))+' mana / 2s' : formatValue(generatedResource(combatAutoRage(p,clock),p))+' rage per auto';
       case 'familiarDamage': return '+'+formatValue(familiarDamageBonus(stats.familiarDamage))+'% familiar damage';
-      case 'abilityPower': return formatValue(masteryMultiplier(stats.abilityPower))+'× potency · +'+(combatRageCapacity(p,clock)-rageCapacity(0))+' maximum rage';
+      case 'abilityPower': return formatValue(masteryMultiplier(stats.abilityPower))+'× potency · '+combatRageCapacity(p,clock)+(' maximum '+resourceName(p).toLowerCase());
     }
   }
   const points = pendingPoints(p);
@@ -118,7 +118,7 @@ export function CharacterTab({
   return (
     <View style={{ flex: 1, gap: 4 }}>
       <View style={ui.row}>
-        <Text style={[ui.heading, ui.flex]}>Warrior · Lv. {level.level}</Text>
+        <Text style={[ui.heading, ui.flex]}>{p.classId==='rogue' ? 'Rogue' : p.classId === 'wizard' ? 'Wizard' : 'Warrior'} · Lv. {level.level}</Text>
         <Text style={ui.muted}>
           {formatValue(level.xp)} / {formatValue(level.required)} XP
         </Text>
@@ -241,7 +241,8 @@ export function CharacterTab({
               {expanded && (
                 <Text style={ui.muted}>
                   {stat === 'abilityPower'
-                    ? '+10% ability potency and +5 maximum rage per point'
+                    ? '+10% ability potency and '+(p.classId==='rogue' ? '+2 maximum energy' : p.classId === 'wizard' ? '+20 maximum mana' : '+5 maximum rage')+' per point'
+                    : stat==='autoRage' && p.classId==='rogue' ? '+1 energy per second per point' : stat === 'autoRage' && p.classId === 'wizard' ? '+5 mana per regeneration tick per point'
                     : attributes[stat].bonus + ' per point'}{' · '+currentEffect(stat)}
                 </Text>
               )}
@@ -287,7 +288,7 @@ export function PortraitChooser({
   return (
     <View style={ui.stack}>
       <Text style={ui.muted}>
-        Choose a look for your Warrior. Portraits are cosmetic and stay with you through rebirth.
+        Choose a look for your character. Portraits are cosmetic and stay with you through rebirth.
       </Text>
       <View style={[ui.wrap, { justifyContent: 'center' }]}>
         {portraits.map((id) => (

@@ -42,7 +42,7 @@ test('comparison matches actual gear stats including set thresholds without muta
 });
 
 test('ring shortcuts fill the open slot then replace only the filtered ring',()=>{
-  let gear = wear(startGear(3),'ring/hunter');
+  let gear = wear(startGear(6),'ring/hunter');
   for (const [id,filter] of [['ring/gleaner',undefined],['ring/caller','ring2']]) {
     gear = add(gear,id);
     const ringSlot = equipTarget(gear,itemById.get(id),filter);
@@ -117,7 +117,7 @@ test('the forge only converts scraps or an adjacent tier after the destination u
 test('preview tracks actual effective stats, set thresholds, enchants and ring effects without mutating saves',()=>{
   const p={...startCampaign(),wisps:{attributes:5000},expeditionBuffs:{enlightenment:3000}};
   const id='epic/boots/all-round';
-  p.gear=add(armorSlots.map(slot=>'epic/'+slot+'/assassin').reduce(wear,startGear(3)),id);
+  p.gear=add(armorSlots.map(slot=>'epic/'+slot+'/assassin').reduce(wear,startGear(4)),id);
   p.gear.owned[id].recipe='harmony';
   p.gear.owned[id].recipeRank=2;
   const original=structuredClone(p);

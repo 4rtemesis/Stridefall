@@ -38,21 +38,26 @@ export function withLedgerTransaction<T>(work: (transaction: SQLiteDatabase) => 
 export const runeWallet = (provider: string) => provider + '/rune-attempts';
 // Walking windows have nonnegative timestamps. Reserve one entry in the rune
 // wallet for its elapsed-time high-water mark so repeated reads cannot mint charges.
-export async function settleRuneCharge(db: SQLiteDatabase, provider: string, now: number, rhythmSince: number[] = []) {
+export async function settleRuneCharge(db: SQLiteDatabase, provider: string, now: number) {
   const wallet = runeWallet(provider);
   const tracking = await db.getFirstAsync<{ startedAt: number }>(readTracking, wallet);
   if (!tracking) return 0;
   const units = Math.floor(Math.max(0, now - tracking.startedAt) / msPerRuneUnit);
   if (units) await db.runAsync(upsertCredit, wallet, -1, units);
-  for (const [i, start] of rhythmSince.entries()) {
-    const bonus = Math.floor(Math.max(0, now-start)/(10*msPerRuneUnit));
-    if (bonus) await db.runAsync(upsertCredit,wallet,-3-i,bonus);
-  }
   return readAvailableCharge(db, wallet);
 }
 
-export function getRuneCharge(provider: string, rhythmSince?: number[]) {
-  return withLedgerTransaction(db => settleRuneCharge(db, provider, Date.now(), rhythmSince));
+// Settle the retired Rhythm credits once, in the transaction that upgrades the save.
+export async function settleLegacyRhythm(db: SQLiteDatabase, provider:string, starts:number[], now:number) {
+  const wallet=runeWallet(provider);
+  if (!await db.getFirstAsync(readTracking,wallet)) return;
+  for (const [i,start] of starts.entries()) {
+    const units=Math.floor(Math.max(0,now-start)/(10*msPerRuneUnit));
+    if (units>0) await db.runAsync(upsertCredit,wallet,-3-i,units);
+  }
+}
+export function getRuneCharge(provider: string) {
+  return withLedgerTransaction(db => settleRuneCharge(db, provider, Date.now()));
 }
 
 export async function existingRuneWindow(provider: string) {

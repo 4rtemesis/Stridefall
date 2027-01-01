@@ -2,22 +2,24 @@
 
 ## Current Familiar Blades
 
-Each 100 familiar levels unlocks a sequential weapon-rank purchase at the rounded cumulative cost of the milestone. The equipped blade supplies its affinity and signature effect. Switching preserves purchased ranks. Weapon infusions supply base weapon damage.
+Each 100 familiar levels unlocks a sequential weapon-rank purchase at 150% of the cumulative level cost, rounded to a shop price. The equipped blade supplies its affinity and signature effect. Switching preserves purchased ranks. Weapon infusions supply base weapon damage.
 
 | Blade | Effect per equipped rank |
 |---|---|
-| Swarm | +10 percentage points to poison application on manual and automatic weapon attacks |
+| Swarm | +1 percentage point to poison application on automatic weapon attacks |
 | Spirit | +10% resource generation |
 | Stone | +10% weapon damage |
-| Thorn | +10% damage from the entire familiar roster |
+| Thorn | Adds 5% of pre-affinity familiar DPS as Nature damage to each auto attack |
 | Bone | +0.5 to the critical multiplier before supercritical scaling |
 | Fae | +10% auto-attack speed |
-| Infernal | Up to +20% auto-attack damage, proportional to the current resource fraction |
-| Dragon | +25% damage against guardians and bosses |
+| Infernal | +10% class ability damage, including associated damaging effects |
+| Dragon | +25% ultimate damage |
 
-Swarm poison snapshots 10% of unmodified-by-target weapon damage per stack per second for three seconds. Reapplication adds stacks and refreshes the expiry. Immunity prevents application, ticks cannot apply poison, and switching away clears the effect.
+Swarm Blade rolls on auto-attacks. Each Poison stack snapshots one base tap across 15 one-second ticks. Adding a stack refreshes the shared expiry and preserves the tick timer and fractional damage. Unequipping Swarm Blade removes its stacks.
 
-The neutral simulator now values infusions and familiar upgrades independently of blade ownership. At Dungeon 20 its affordable-upgrade route gives automatic and manual attacks a combined 55% of five-tap damage. At five taps and 0.5 autos per second, a fixed loadout with 20% weapon damage while idle necessarily gets 73.3% from weapons when active. A 50% active share implies an 8.3% idle share. No infusion price can make both exact for that loadout. Familiar and infusion prices retain their previous curves.
+The recurring familiar enhancement multiplier is 4× from level 100 onward. To set each new familiar’s base DPS, split one unlock price equally among its predecessors, buy levels in order and buy milestone enhancements when affordable. Under that benchmark each recruitment after the Rat contributes approximately 25% of the resulting neutral familiar DPS. The game uses fixed base DPS values for every roster.
+
+Wizard basic attacks are free. Spirit restores 5 mana per point every two seconds. Half of each spell’s base cost scales with maximum mana. Calm Mind halves the resulting spell costs for eight seconds.
 
 ## Prior conversion-system playtest
 
@@ -25,7 +27,7 @@ The following tables document the preceding balance pass. Its passive blade conv
 
 ### Shop values
 
-Unlocks keep their dungeon gates. The Rat costs 200 Essence, the same as the first infusion. A level 1 Rat earns its cost back in 200 seconds of unmodified damage. Payback below divides the actual unlock price by its additional unmodified DPS. All times assume a continuously available target.
+Recruiting a familiar reveals the next one in roster order. The Rat costs 200 Essence, the same as the first infusion. A level 1 Rat earns its cost back in 200 seconds of unmodified damage. Payback below divides the actual unlock price by its additional unmodified DPS. All times assume a continuously available target.
 
 | Familiar | Unlock | Base DPS | Payback (min) | Mature share | Target | Increase after investing 1 / 2 unlock prices in the preceding roster |
 |---|---:|---:|---:|---:|---:|---:|

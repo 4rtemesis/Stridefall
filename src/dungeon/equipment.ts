@@ -12,8 +12,8 @@ export const slots = [...armorSlots, 'ring', 'ring2'] as const;
 export type Slot = typeof slots[number];
 export const slotNames: Record<Slot, string> = { helmet: 'Head', chestguard: 'Chest', legguards: 'Legs', boots: 'Feet', ring: 'First ring', ring2: 'Second ring' };
 export const maxRecipeRank = 10;
-export const enchantingLevel = 4;
-export const slotRequirement = (slot: Slot) => slot === 'ring' ? 1 : slot === 'ring2' ? 3 : 0;
+export const enchantingLevel = 5;
+export const slotRequirement = (slot: Slot) => slot === 'ring' ? 4 : slot === 'ring2' ? 6 : 0;
 export const rarities = ['common', 'uncommon', 'rare', 'epic'] as const;
 export type Rarity = typeof rarities[number];
 export const rarityColors = { common: '#525b58', uncommon: '#237243', rare: '#1463a0', epic: '#753eb0' };
@@ -199,7 +199,7 @@ export const portraits = ['ember', 'frost', 'thorn', 'dusk'] as const;
 export type Portrait = typeof portraits[number];
 export type AutoSalvage = { duplicates: boolean; rarities: Rarity[] };
 export const defaultAutoSalvage: AutoSalvage = { duplicates: true, rarities: [] };
-export type Gear = { autoSalvage?: AutoSalvage; discovered?: string[]; scrapRemainder?: number; portrait?: Portrait; forgeRevision?: number; fragments: Fragments; retainedLevel?: number; legacyRing?: boolean; runes: Dust; puzzle?: Puzzle; sequence: number; firstGuardian?: boolean; dust: number; prestigeLevel: number; owned: Record<string, OwnedItem>; equipped: Partial<Record<Slot, string>>; scraps: number; highestDungeon: number };
+export type Gear = { autoSalvage?: AutoSalvage; discovered?: string[]; scrapRemainder?: number; portrait?: Portrait; forgeRevision?: number; fragments: Fragments; retainedLevel?: number; legacyRing?: boolean; retainedFirstRing?: boolean; retainedExpeditions?: boolean; runes: Dust; puzzle?: Puzzle; sequence: number; firstGuardian?: boolean; dust: number; prestigeLevel: number; owned: Record<string, OwnedItem>; equipped: Partial<Record<Slot, string>>; scraps: number; highestDungeon: number };
 export const startGear = (prestigeLevel = 0): Gear => ({ fragments: emptyFragments(), runes: emptyDust(), sequence: 0, dust: 0, prestigeLevel, owned: {}, equipped: {}, scraps: 0, highestDungeon: 1 });
 const rarityTier = (dungeon: number, ordinary = true) => (ordinary ? gearBalance.rarityDungeons : gearBalance.guardianDungeons).filter(threshold => dungeon >= threshold).length - 1;
 const randomIndex = (length: number, random: () => number) => Math.min(length - 1, Math.floor(random() * length));
@@ -242,7 +242,7 @@ export function scrapIncome(gear: Gear, amount: number) {
   return { scraps: gear.scraps + amount + Math.floor(points/100), ...(points > 0 && {scrapRemainder:points%100}) };
 }
 export const slotUnlocked = (gear: Gear, slot: Slot) =>
-  accessLevel(gear) >= slotRequirement(slot) || (slot === 'ring2' && !!gear.legacyRing);
+  accessLevel(gear) >= slotRequirement(slot) || (slot === 'ring' && !!gear.retainedFirstRing) || (slot === 'ring2' && !!gear.legacyRing);
 const bonusCache = new WeakMap<Gear, ReturnType<typeof computeBonuses>>();
 export function equippedBonuses(gear: Gear) {
   const cached = bonusCache.get(gear);
@@ -335,7 +335,7 @@ export function craftIssue(gear: Gear, target: CraftTarget) {
 }
 export const canCraft = (gear: Gear, target: CraftTarget) => !craftIssue(gear, target);
 export type Loot = { variation?: number; salvaged?: string; salvageScraps?: number; id?: string; scraps: number; duplicate?: boolean; fragments?: Partial<Fragments> };
-export function rollLoot(gear: Gear, kind: keyof typeof gearBalance.loot, random: () => number, dungeon = gear.highestDungeon, floor = 2, bonusDrop = 0, previewNext = false): Loot {
+export function rollLoot(gear: Gear, kind: keyof typeof gearBalance.loot, random: () => number, dungeon = gear.highestDungeon, floor = 2, previewNext = false): Loot {
   const tutorialFloor = dungeon === 1 && floor === 1;
   const ordinary = kind === 'ordinary';
   if (tutorialFloor && ordinary) return { scraps: 0 };
@@ -348,10 +348,10 @@ export function rollLoot(gear: Gear, kind: keyof typeof gearBalance.loot, random
   }
   const scraps = kind === 'guardian' || (ordinary && random() >= 0.12) ? 0 : scrapReward(low + randomIndex(high - low + 1, random));
   if (ordinary) {
-    const drop = gearBalance.loot.ordinary.drop * (1 + bonusDrop) * (equippedBonuses(gear).rings.has('fortune') ? 1.5 : 1);
+    const drop = gearBalance.loot.ordinary.drop * (equippedBonuses(gear).rings.has('fortune') ? 1.5 : 1);
     if (random() >= drop / 100) return { scraps };
   }
-  let pool = pools[tier].filter(item => slotRequirement(item.slot) <= accessLevel(gear));
+  let pool = pools[tier].filter(item => slotUnlocked(gear,item.slot));
   if (tutorialFloor && kind === 'guardian' && !gear.firstGuardian) {
     const armor = pool.filter(item => !item.ring);
     const missing = armor.filter(item => !gear.owned[item.id]);

@@ -6,6 +6,7 @@ import { simulateOffline } from '../src/dungeon/offline.ts';
 import { collect, changeGear, startGear } from '../src/dungeon/equipment.ts';
 import {
   abilities,
+  classAbilities,
   abilityDescription,
   abilityReady,
   ascend,
@@ -47,13 +48,13 @@ const reload = (p) => migrateCampaign(JSON.parse(serializeCampaign(p)));
 
 test('Warrior base prices, cooldowns, onboarding and autocast thresholds', () => {
   assert.deepEqual(
-    Object.values(abilities).map((x) => [x.name, x.level, x.cost, x.cooldown]),
+    classAbilities("warrior").map(id=>abilities[id]).map((x) => [x.name, x.level, x.cost, x.cooldown]),
     [
       ['Crush', 1, 20, 0],
       ['Exploit', 3, 10, 0],
-      ['Rupture', 8, 30, 2],
-      ['Rage Surge', 12, 0, 30],
-      ['Enrage', 16, 50, 30],
+      ['Rupture', 8, 30, 0],
+      ['Rage Surge', 12, 0, 60],
+      ['Enrage', 16, 50, 120],
       ['Terminate', 25, 1, 10],
       ['Keen Edge', 35, 30, 30],
       ['Guardbreak', 45, 40, 10],
@@ -64,22 +65,22 @@ test('Warrior base prices, cooldowns, onboarding and autocast thresholds', () =>
   let p = startCampaign();
   for (let i = 0; i < 8; i++) p = strike(p, p.hp).progress;
   assert.equal(levelProgress(p.xp).level, 2);
-  assert.deepEqual(p.abilitySlots, ['crush', null, null, null, null]);
+  assert.deepEqual(p.abilitySlots, [null, null, 'crush', null, null]);
   while (levelProgress(p.xp).level < 3) p = strike(p, p.hp).progress;
   assert.equal(p.abilitySlots[1], 'exploit');
   for (const { level } of Object.values(abilities))
     assert.equal(autoCastSlots(level), autoCastSlots(level - 1));
 });
 
-test('Rupture deals exactly 24 taps and fresh Blood Frenzy refunds exactly its cost', () => {
+test('Rupture deals 16 taps and Blood Frenzy refunds rage per remaining tick', () => {
   const r = hit(warrior(), 'rupture');
   assert.equal(r.progress.rage, 70);
   assert.equal(r.damage, 4n);
   assert.equal(r.progress.bleeds[0].nextTick, 2000);
-  const frenzy = hit(r.progress, 'bloodFrenzy', 1);
-  assert.equal(r.damage + frenzy.damage, 24n);
-  assert.equal(frenzy.progress.rage, 70);
-  assert.equal(frenzy.progress.cooldowns.bloodFrenzy, 20001);
+  const frenzy = hit(r.progress, 'bloodFrenzy', 800);
+  assert.equal(r.damage + frenzy.damage, 16n);
+  assert.equal(frenzy.progress.rage, 62);
+  assert.equal(frenzy.progress.cooldowns.bloodFrenzy, 20800);
   assert.equal(hit(frenzy.progress, 'bleed', 2000), null);
   assert.equal(hit(frenzy.progress, 'bloodFrenzy', 30000), null);
   assert.equal(hit({ ...r.progress, rage: 19 }, 'bloodFrenzy'), null);
@@ -90,7 +91,7 @@ test('Rupture deals exactly 24 taps and fresh Blood Frenzy refunds exactly its c
       rage: 20,
       bleeds: Array.from({ length: count / 5 }, () => ({ ...r.progress.bleeds[0], remaining: 5 })),
     };
-    const cast = hit(p, 'bloodFrenzy');
+    const cast = hit(p, 'bloodFrenzy',800);
     assert.equal(cast.damage, BigInt(count * 2));
     assert.equal(cast.progress.rage, Math.min(100, count * 2));
   }
@@ -98,7 +99,7 @@ test('Rupture deals exactly 24 taps and fresh Blood Frenzy refunds exactly its c
 
 test('Blood Frenzy snapshots bleed power once, applies target effects per tick and never rolls a crit', () => {
   const gear = changeGear(
-    collect(startGear(1), { id: 'ring/hemorrhage', scraps: 0 }),
+    collect(startGear(4), { id: 'ring/hemorrhage', scraps: 0 }),
     'equip',
     'ring/hemorrhage',
   );
@@ -114,17 +115,17 @@ test('Blood Frenzy snapshots bleed power once, applies target effects per tick a
   });
   assert.deepEqual(
     p.bleeds.map((b) => b.remaining),
-    [9, 10],
+    [5, 6],
   );
-  const cast = resolveAttack(p, 'bloodFrenzy', 0, 2100, () => assert.fail('unexpected critical roll'));
+  const cast = resolveAttack(p, 'bloodFrenzy', 0, 2800, () => assert.fail('unexpected critical roll'));
   // Each tick includes 2x Mastery, empowerment, ring and Guardbreak.
-  assert.equal(cast.damage, 346n * 19n);
-  assert.equal(cast.progress.rage, 76);
+  assert.equal(cast.damage, 346n * 11n);
+  assert.equal(cast.progress.rage, 44);
   assert.equal(cast.progress.bleeds.length, 0);
   const result = strike({ ...cast.progress, hp: 37n }, cast.damage);
   assert.equal(result.damageDealt, 37n);
   assert.equal(result.progress.essence, 37n);
-  assert.equal(result.progress.rage, 76);
+  assert.equal(result.progress.rage, 44);
   assert.equal(hit(result.progress, 'bleed', 5000), null);
 });
 
@@ -196,8 +197,8 @@ test('Keen Edge guarantees Exploit once and Guardbreak scales familiar damage wi
   const keen = hit(p, 'keenEdge').progress;
   assert.equal(criticalChance(keen, 1), 135);
   const primed = resolveAttack(keen, 'auto', 0, 2, () => 0.999).progress;
-  assert.equal(abilityReady(primed, 'exploit', 2), true);
-  assert.equal(resolveAttack(primed, 'exploit', 0, 3, () => 0.999).progress.exploitReady, false);
+  assert.equal(abilityReady(primed, 'exploit', 800), true);
+  assert.equal(resolveAttack(primed, 'exploit', 0, 800, () => 0.999).progress.exploitReady, false);
   let target = { ...p, familiars: { rat: { level: 1, enhancements: [] } } };
   for (let i = 0; i < 5; i++) target = hit({ ...target, rage: 100 }, 'sunder', 9000 * i).progress;
   assert.equal(hit(target, { familiarHits: { rat: 1 } }, 36001).damage, 8n);
@@ -206,7 +207,7 @@ test('Keen Edge guarantees Exploit once and Guardbreak scales familiar damage wi
 
 test('offline keeps full passive output and discards pending effects even with Frenzy armed', () => {
   let p = hit(warrior(), 'rupture').progress;
-  p = hit(p, 'rageSurge').progress;
+  p = hit(p, 'rageSurge',800).progress;
   p = {
     ...p,
     offlineSince: 0,
@@ -214,12 +215,12 @@ test('offline keeps full passive output and discards pending effects even with F
     familiars: { rat: { level: 2, enhancements: [] } },
   };
   assert.equal(nextAutoCast(p, 2000), undefined);
-  for (const id of ['bloodFrenzy', 'rageTick', 'bleed', 'crush']) assert.equal(hit(p, id, 2000), null);
+  for (const id of ['bloodFrenzy', 'rageTick', 'crush']) assert.equal(hit(p, id, 2000), null);
   const sim = simulateOffline(p, 0, 10000, () => 0.9);
-  assert.equal(sim.summary.essence, 25n);
+  assert.equal(sim.summary.essence, 35n);
   assert.equal(sim.progress.rage, 75);
   assert.equal(sim.progress.rageSurge, null);
-  assert.deepEqual(sim.progress.bleeds, []);
+  assert.equal(sim.progress.bleeds[0].remaining,1);
 });
 
 test('v16 references, cooldowns, resources and partial health migrate exactly once', () => {
@@ -243,7 +244,7 @@ test('v16 references, cooldowns, resources and partial health migrate exactly on
   const enemy = currentEncounter(old).enemy;
   old.hp = enemy.version16Hp / 2n;
   const p = reload(old);
-  assert.equal(p.balanceVersion, 27);
+  assert.equal(p.balanceVersion, 30);
   assert.equal(p.hp, roundHealth(old.hp, enemy.hp, enemy.version16Hp));
   assert.deepEqual(p.abilitySlots, ['exploit', 'enrage', null, 'execute', 'crush']);
   assert.deepEqual(p.autoCastBySlot, { 0: 'fullRage' });
@@ -253,7 +254,7 @@ test('v16 references, cooldowns, resources and partial health migrate exactly on
   assert.equal(p.cooldowns.enrage, 33000);
   assert.equal(p.essence, 999n);
   assert.equal(p.aether, 10);
-  assert.deepEqual(p.bleeds, old.bleeds);
+  assert.deepEqual(p.bleeds, [{...old.bleeds[0],until:12100}]);
   assert.deepEqual(reload(p), p);
   assert.equal(reload({ ...old, hp: 0n }).hp, 0n);
   assert.equal(reload({ ...old, hp: 1n }).hp > 0n, true);
@@ -297,6 +298,6 @@ test('all 10,000 encounters through dungeon 100 use the same HP and reward budge
   assert.deepEqual(reload(reborn), reborn);
   const base = 500272775n;
   const big = 10n ** 95n;
-  assert.equal(echoesFor(base * big ** 6n), 150n * big);
-  assert.equal(echoesFor(base * big ** 6n - 1n), 150n * big - 1n);
+  assert.equal(echoesFor(base * big ** 6n), 15n * big);
+  assert.equal(echoesFor(base * big ** 6n - 1n), 15n * big - 1n);
 });

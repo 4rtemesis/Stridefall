@@ -25,7 +25,7 @@ export function echoesFor(earned: bigint) {
   }
 }
 
-export function runEarnings(progress: { prestigeUnlocked: boolean }, runEssence: bigint) {
-  const pendingPrestige = echoesFor(runEssence);
+export function runEarnings(progress: { prestigeUnlocked: boolean; priorRunEchoCredit?:string }, runEssence: bigint) {
+  const pendingPrestige = exactEchoes(BigInt(echoesFor(runEssence))+BigInt(progress.priorRunEchoCredit ?? 0));
   return { runEssence, pendingPrestige, prestigeUnlocked: progress.prestigeUnlocked || pendingPrestige >= prestigeBalance.rebirthUnlock };
 }

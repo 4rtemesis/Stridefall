@@ -21,7 +21,6 @@ import {
 } from '../src/dungeon/expeditions.ts';
 import { familiars, familiarOffer } from '../src/dungeon/familiars.ts';
 import { changeGear, collect, slotUnlocked, startGear, items } from '../src/dungeon/equipment.ts';
-import { talentPoints, canLearn } from '../src/dungeon/talents.ts';
 import {
   startCampaign,
   buyUpgrade,
@@ -165,7 +164,7 @@ test('Proficiency leaves unlock, level and enhancement costs unchanged', () => {
     p = fresh();
   p.expeditions.roster.rat = award(undefined, 9999999);
   assert.equal(familiarOffer(rat, 0, 1, 200n, 20).cost, 200n);
-  assert.equal(familiarOffer(rat, 0, 10, 100n, 20).cost, rat.totals[10]);
+  assert.equal(familiarOffer(rat, 0, 10, rat.totals[10], 20).cost, rat.totals[10]);
   const offer = familiarOffer(rat, 1, 10, 99999n, 20);
   assert.equal(familiarOffer(rat, 1, 'max', offer.cost - 1n, 20).count, 8);
   const next = buyUpgrade({ ...p, essence: offer.cost }, { familiar: 'rat', quantity: 'max' });
@@ -264,9 +263,7 @@ test('legacy slot migration, talent budgets, HP conversion and disenchanting pre
   assert.equal(saved.hp, (e.hp + 1n) / 2n);
   assert.equal(slotUnlocked(saved.gear, 'ring2'), true);
   assert.equal(slotUnlocked(startGear(2), 'ring2'), false);
-  assert.equal(talentPoints(saved), 2);
-  assert.equal(canLearn(saved, 'overflow'), false);
-  const g = collect(startGear(4), { id: items[0].id, scraps: 0 });
+  const g = collect(startGear(5), { id: items[0].id, scraps: 0 });
   g.runes.crimson = 30;
   const enchanted = changeGear(changeGear(g,'equip',items[0].id), { recipe: 'flurry' }, items[0].id);
   const removed = changeGear(enchanted, 'disenchant', items[0].id);
@@ -278,7 +275,7 @@ test('claiming expedition Essence updates potential Echoes once', () => {
   const p = job(fresh(), 1, {kind:'essence', amount:100});
   const result = claim(p, 1, 100, 400272775n);
   assert.equal(result.runEssence, 500272775n);
-  assert.equal(result.pendingPrestige, 150);
+  assert.equal(result.pendingPrestige, 15);
   assert.equal(claim(result, 1, 100, 400272775n), result);
 });
 

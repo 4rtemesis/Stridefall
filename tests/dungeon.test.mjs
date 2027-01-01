@@ -1,3 +1,5 @@
+import {classAbilities} from '../src/dungeon/progression.ts';
+import {roundEconomyPrice} from '../src/dungeon/balance.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { combatBalance, encounterDefense, permanentPower, prestigeThreshold, roundShopCost, roundRatio, ultimateWallet } from '../src/dungeon/balance.ts';
@@ -165,7 +167,7 @@ test('bulk prices, milestone purchases and max level are enforced with exact ess
     assert.equal(buyUpgrade(next, purchase), next);
     progress = next;
   }
-  assert.equal(familiarStats(rat, progress.familiars.rat).multiplier, Number(2n ** 3n * 3n ** 2n * 4n * 12n ** 3n * 7n ** 33n));
+  assert.equal(familiarStats(rat, progress.familiars.rat).multiplier, Number(2n ** 3n * 3n ** 2n * 4n ** 37n));
 });
 
 test('level-1000 attack batches retain independent fractional progress with uneven ticks', () => {
@@ -236,7 +238,7 @@ test('manual taps stay fixed while character autos generate upgradeable rage and
 });
 
 test('abilities unlock in order and enforce crit, rage, and cooldown gates', () => {
-  assert.deepEqual(Object.entries(abilities).map(([id, ability]) => [id, ability.level]), [
+  assert.deepEqual(Object.entries(abilities).filter(([id])=>classAbilities('warrior').includes(id)).map(([id, ability]) => [id, ability.level]), [
     ['crush', 1], ['exploit', 3], ['rupture', 8], ['rageSurge', 12], ['enrage', 16], ['execute', 25], ['keenEdge', 35], ['sunder', 45], ['bloodFrenzy',55],
   ]);
   for (const [key, ability] of Object.entries(abilities)) {
@@ -257,7 +259,7 @@ test('abilities unlock in order and enforce crit, rage, and cooldown gates', () 
   const first = resolveAttack(crush, 'crush', 0, 1000, () => 1);
   assert.equal(first.damage, 10n);
   assert.equal(first.progress.rage, 20);
-  const second = resolveAttack(first.progress, 'crush', 0, 1000, () => 1);
+  const second = resolveAttack(first.progress, 'crush', 0, 1800, () => 1);
   assert.equal(second.progress.rage, 0);
   assert.equal(resolveAttack(second.progress, 'crush', 0, 1000), null);
 });
@@ -285,8 +287,8 @@ test('Auto-Cast uses slot priority and skips abilities that fail cooldown, rage,
   assert.equal(nextAutoCast(swapped, 0), 'enrage');
   const enraged = resolveAttack(start, 'enrage', 0, 0).progress;
   assert.equal(nextAutoCast(enraged, 0), undefined);
-  assert.equal(nextAutoCast({ ...enraged, rage: 20 }, 0), 'crush');
-  assert.equal(nextAutoCast({ ...enraged, exploitReady: true, rage: 10 }, 0), 'exploit');
+  assert.equal(nextAutoCast({ ...enraged, rage: 20 }, 800), 'crush');
+  assert.equal(nextAutoCast({ ...enraged, exploitReady: true, rage: 10 }, 800), 'exploit');
 });
 
 test('full-rage Auto-Cast waits for the cap and switching modes keeps the same slot', () => {
@@ -304,7 +306,7 @@ test('full-rage Auto-Cast waits for the cap and switching modes keeps the same s
   assert.deepEqual(configureAutoCast(fullRage, 1, 'available').autoCastBySlot, {4:'fullRage'});
 });
 
-test('Enrage spends 50 rage, doubles character damage for ten seconds, and recharges after 30 seconds', () => {
+test('Enrage spends 50 rage, doubles character damage for ten seconds, and recharges after 120 seconds', () => {
   const initial = { ...atLevel(16), rage: 100, familiars: { rat: { level: 1, enhancements: [] } }, weaponUpgrades: 2 };
   assert.equal(resolveAttack({ ...initial, rage: 49 }, 'enrage', 0, 1000), null);
   const move = resolveAttack(initial, 'enrage', 0, 1000);
@@ -314,11 +316,11 @@ test('Enrage spends 50 rage, doubles character damage for ten seconds, and recha
   assert.equal(attackDamage(move.progress, 11_000), 4n);
   assert.equal(resolveAttack(move.progress, 'auto', 0, 1001, () => 1).damage, 8n);
   assert.equal(resolveAttack(move.progress, { familiarHits: { rat: 1 } }, 0, 1001).damage, 2n);
-  assert.equal(move.progress.cooldowns.enrage, 31_000);
+  assert.equal(move.progress.cooldowns.enrage, 121_000);
   assert.equal(resolveAttack(move.progress, 'enrage', 0, 30_999), null);
   assert.equal(resolveAttack({ ...move.progress, cooldowns: {} }, 'enrage', 0, 10_999), null);
-  const recast = resolveAttack(move.progress, 'enrage', 0, 31_000).progress;
-  assert.equal(recast.enrageUntil, 41_000);
+  const recast = resolveAttack(move.progress, 'enrage', 0, 121_000).progress;
+  assert.equal(recast.enrageUntil, 131_000);
   assert.equal(recast.rage, 0);
 });
 
@@ -359,13 +361,13 @@ test('direct rage abilities use tap crit chance while bleeds and familiars never
   assert.equal(resolveAttack(unprimed, 'enrage', 0, 0, () => 0).critical, false);
 });
 
-test('rupture deals ten timed ticks and vanishes when the enemy dies', () => {
+test('rupture deals six timed ticks and vanishes when the enemy dies', () => {
   const rupture = resolveAttack({ ...atLevel(10), rage: 30 }, 'rupture', 0, 0, () => 1);
   assert.equal(rupture.damage, 4n);
   assert.equal(rupture.progress.rage, 0);
   assert.equal(resolveAttack(rupture.progress, 'bleed', 0, 1999), null);
   let progress = rupture.progress;
-  for (let tick = 1; tick <= 10; tick++) {
+  for (let tick = 1; tick <= 6; tick++) {
     const move = resolveAttack(progress, 'bleed', 0, tick * 2000);
     assert.equal(move.damage, 2n);
     progress = move.progress;
@@ -377,12 +379,12 @@ test('rupture deals ten timed ticks and vanishes when the enemy dies', () => {
 test('Rupture stacks overlap, survive a save, and finish on their individual schedules', () => {
   const start = { ...atLevel(10), rage: 80 };
   const first = resolveAttack(start, 'rupture', 0, 0).progress;
-  assert.equal(resolveAttack(first, 'rupture', 0, 1999), null);
+  assert.ok(resolveAttack(first, 'rupture', 0, 1999));
   let progress = first;
   let total = 0n;
-  for (let time = 2000; time <= 22000; time += 2000) {
+  for (let time = 2000; time <= 14000; time += 2000) {
     const tick = resolveAttack(progress, 'bleed', 0, time);
-    assert.equal(tick.damage, time > 2000 && time <= 20000 ? 4n : 2n);
+    assert.equal(tick.damage, time > 2000 && time <= 12000 ? 4n : 2n);
     total += tick.damage;
     progress = tick.progress;
     if (time === 2000) {
@@ -390,9 +392,9 @@ test('Rupture stacks overlap, survive a save, and finish on their individual sch
       progress = migrateCampaign(JSON.parse(serializeCampaign(second)));
       assert.deepEqual(strike(progress, progress.hp).progress.bleeds, []);
     }
-    if (time === 20000) assert.equal(progress.bleeds.length, 1);
+    if (time === 12000) assert.equal(progress.bleeds.length, 1);
   }
-  assert.equal(total, 40n);
+  assert.equal(total, 24n);
   assert.deepEqual(progress.bleeds, []);
 
   const { bleeds, ...legacy } = first;
@@ -403,7 +405,7 @@ test('Rage Surge costs no rage, grants exactly five timed ticks, and respects th
   const initial = atLevel(12);
   const cast = resolveAttack(initial, 'rageSurge', 0, 0);
   assert.equal(cast.progress.rage, 0);
-  assert.equal(cast.progress.cooldowns.rageSurge, 30_000);
+  assert.equal(cast.progress.cooldowns.rageSurge, 60_000);
   assert.equal(resolveAttack(cast.progress, 'rageTick', 0, 999), null);
   let progress = migrateCampaign(JSON.parse(serializeCampaign(cast.progress)));
   for (let tick = 1; tick <= 5; tick++) {
@@ -412,8 +414,8 @@ test('Rage Surge costs no rage, grants exactly five timed ticks, and respects th
   }
   assert.equal(progress.rageSurge, null);
   assert.equal(resolveAttack(progress, 'rageTick', 0, 6000), null);
-  assert.equal(resolveAttack(progress, 'rageSurge', 0, 29_999), null);
-  assert.ok(resolveAttack(progress, 'rageSurge', 0, 30_000));
+  assert.equal(resolveAttack(progress, 'rageSurge', 0, 59_999), null);
+  assert.ok(resolveAttack(progress, 'rageSurge', 0, 60_000));
   assert.equal(resolveAttack({ ...cast.progress, rage: 95 }, 'rageTick', 0, 1000).progress.rage, 100);
   assert.equal(resolveAttack(cast.progress, 'rageTick', 0, 200_000).progress.rage, 10);
 });
@@ -465,7 +467,7 @@ test('Auto-Cast stays on a slot through swaps and replacements, then clears when
   const migrated = migrateCampaign({ ...start, abilitySlots: undefined, autoCast: ['execute', 'keenEdge'] });
   assert.ok(migrated.abilitySlots.includes('execute'));
   assert.ok(migrated.abilitySlots.includes('keenEdge'));
-  assert.deepEqual(migrated.autoCastBySlot, { 3: 'available', 4: 'available' });
+  assert.deepEqual(migrated.autoCastBySlot, { 0: 'available', 4: 'available' });
 });
 
 test('ultimate spends one charge per activation and leaves partial steps', () => {
@@ -496,7 +498,7 @@ test('prestige is gated, rewards deeper runs, resets run progression, and persis
   const reward = echoesFor(ready.runEssence);
   assert.equal(prestigeReward(ready), reward);
   const ascended = ascend(ready);
-  assert.deepEqual(ascended, { ...startCampaign(2, 10 + reward), rememberedSlots: ready.abilitySlots, prestigeUnlocked: true, lifetime: { kills: 0, damage: 0n, taps: 0, prestiges: 1 } });
+  assert.deepEqual(ascended, { ...startCampaign(2, 10 + reward), classLoadouts:{warrior:ready.abilitySlots}, rememberedSlots: ready.abilitySlots, prestigeUnlocked: true, lifetime: { kills: 0, damage: 0n, taps: 0, prestiges: 1 } });
   assert.deepEqual(migrateCampaign(JSON.parse(serializeCampaign(ascended))), ascended);
   const second = ascend({ ...ascended, runEssence: 900000000n });
   assert.equal(second.prestigeBonus, 10 + reward + echoesFor(900000000n));
@@ -523,7 +525,7 @@ test('new enemy HP targets apply without resetting a saved campaign', () => {
   assert.equal(ownedSword.attributes.autoRage, 0);
   assert.equal(pendingPoints(ownedSword), 0);
   assert.equal(ownedSword.rage, 100);
-  assert.equal(balanceVersion, 27);
+  assert.equal(balanceVersion, 30);
   const migrated = migrateCampaign({ ...legacy, hp: 2n, xp: 20, essence: 9 });
   assert.equal(migrated.hp, 7n);
   assert.deepEqual(levelProgress(migrated.xp), { level: 2, xp: 10, required: 27 });
@@ -561,7 +563,7 @@ test('new enemy HP targets apply without resetting a saved campaign', () => {
 
 test('weapon, speed, and enhancement prices use the intended base prices and exact growth', () => {
   const start = startCampaign();
-  const costs = [200n, 1000n, 5000n, 11100n, 24640n, 54710n, 121450n, 269610n, 598530n, 1330000n];
+  const costs = [200n, 1000n, 5000n, 20000n, 70000n, 200000n, 600000n, 1500000n, 3500000n, 7500000n, 17000000n, 40000000n, 80000000n, 200000000n, 400000000n, 900000000n, 2000000000n];
   for (const [weaponUpgrades, cost] of costs.entries()) {
     assert.equal(upgradeCost({...start, weaponUpgrades}), cost);
   }
@@ -570,10 +572,10 @@ test('weapon, speed, and enhancement prices use the intended base prices and exa
     const unlockCost = tier === 0 ? 200n : 100n * 1000n ** BigInt(tier);
     assert.equal(familiar.unlockCost, unlockCost);
     assert.equal(familiar.interval, [2, 3, 8, 5, 4, 4, 6, 10][tier]);
-    assert.equal(familiar.baseDamage, [2n, 300n, 528000n, 150000000n, 44000000000n, 20000000000000n, 11400000000000000n, 10000000000000000000n][tier]);
+    assert.equal(familiar.baseDamage, [2n, 120n, 20800n, 1500000n, 88000000n, 8400000000n, 1176000000000n, 172000000000000n][tier]);
     assert.equal(familiarOffer(familiar, 0, 1, 0n).cost, unlockCost);
     assert.equal(familiarOffer(familiar, 1, 1, 0n).cost, roundShopCost((unlockCost * 115n + 50n) / 100n));
-    assert.equal(familiar.enhancements[0].cost, roundShopCost(familiar.totals[5] * 2n));
+    assert.equal(familiar.enhancements[0].cost, roundEconomyPrice(familiar.totals[5] * 2n));
   }
   const rat = familiars[0];
   const unlockAndUpgrade = buyUpgrade({ ...start, essence: 430n }, { familiar: rat.id, quantity: 'max' });
@@ -583,7 +585,7 @@ test('weapon, speed, and enhancement prices use the intended base prices and exa
     Array.from({ length: 10 }, (_, level) => familiarOffer(rat, level, 1, 0n).cost),
     [200n,230n,265n,304n,350n,402n,463n,532n,612n,704n],
   );
-  assert.equal(rat.enhancements[0].cost, 2698n);
+  assert.equal(rat.enhancements[0].cost, 2700n);
 });
 
 test('version nine saves rescale remaining elite HP and retain purchases', () => {
@@ -770,7 +772,7 @@ test('effective ranks scale linearly past the investment cap without unlocking m
   assert.equal(effectiveAttributes(buffed, 1).abilityPower, 29);
   assert.equal(criticalChance(buffed, 1), 55);
   assert.equal(resolveAttack(buffed, 'auto', 0, 1, () => 0).progress.rage, 6);
-  assert.equal(resolveAttack({ ...buffed, rage: 100 }, 'enrage', 0, 1).progress.cooldowns.enrage, 30001);
+  assert.equal(resolveAttack({ ...buffed, rage: 100 }, 'enrage', 0, 1).progress.cooldowns.enrage, 120001);
 });
 
 test('the starter swap preserves legacy saves and a critical Exploit cannot rearm itself', () => {
@@ -806,7 +808,7 @@ test('weapon ranks require sequential purchases and survive reload without passi
   for (let rank=1; rank<=10; rank++) {
     const next = buyUpgrade(current,{familiar:'rat',blade:true});
     assert.equal(next.familiars.rat.bladeRank,rank);
-    assert.equal(current.essence-next.essence,roundShopCost(familiars[0].totals[rank*100]));
+    assert.equal(current.essence-next.essence,roundEconomyPrice(familiars[0].totals[rank*100]*3n,2n));
     assert.equal(attackDamage(next),1024n);
     current = next;
   }
@@ -842,8 +844,8 @@ test('defense leaves the new curve intact without increasing Essence per enemy',
   assert.equal(permanentPower(0),1);
   assert.equal(permanentPower(100),2);
   const ninth = prestigeThreshold(9);
-  assert.equal(ninth,10n ** 17n);
-  assert.equal(permanentPower(ninth),1e15+1);
+  assert.equal(ninth,10 ** 10);
+  assert.equal(permanentPower(ninth),1e8+1);
 });
 
 test('support scaling applies once to Keen Edge and Guardbreak', () => {
@@ -870,8 +872,8 @@ test('enhancement prices track cumulative costs across the growth change at 50',
       const e = f.enhancements.find(item => item.level === level);
       if (e) {
         const d = BigInt(level + 20);
-        assert.equal(e.cost, roundShopCost((total * BigInt(level + 45) + d / 2n) / d));
-        assert.equal(e.multiplier, level < 25 ? 2 : level < 75 ? 3 : level === 75 ? [2,4,3,3,4,4,5,5][f.index] : level === 100 ? 4 : level < 200 ? 12 : 7);
+        assert.equal(e.cost, roundEconomyPrice(total * BigInt(level + 45), d));
+        assert.equal(e.multiplier, level < 25 ? 2 : level < 75 ? 3 : level === 75 ? [2,4,3,3,4,4,5,5][f.index] : 4);
       }
       price *= level < 50 ? 115n : 110n;
       divisor *= 100n;
@@ -914,7 +916,7 @@ test('offline familiar diagnostics leave batched damage, loot and Essence unchan
   let petDamage = 0;
   const traced = simulateOffline(p,0,80_000,()=>0.5,undefined,n=>{petDamage+=n;});
   assert.deepEqual(traced,reference);
-  assert.ok(Math.abs(petDamage-5_280_000)<1);
+  assert.ok(Math.abs(petDamage-208_000)<1);
   assert.equal(traced.summary.essence,traced.progress.lifetime.damage);
 });
 
@@ -955,7 +957,7 @@ test('saved familiar milestones multiply displayed, active, and offline damage f
   for (const f of familiars) {
     const state = {level:1000, enhancements:[5,100,250,500,1000]};
     const p = migrateCampaign(JSON.parse(serializeCampaign({...startCampaign(),hp:10n**40n,familiars:{[f.id]:state}})));
-    const damage = BigInt(f.baseDamage) * 2n * 4n * 7n ** 3n;
+    const damage = BigInt(f.baseDamage) * 2n * 4n ** 4n;
     assert.equal(familiarStats(f,p.familiars[f.id]).damage,Number(damage));
     assert.equal(familiarCombatStats(p,0).total, Number(damage)*1000/f.interval);
     assert.equal(resolveAttack(p,{familiarHits:{[f.id]:1}},0,0,()=>1).damage,damage);

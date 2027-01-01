@@ -45,7 +45,7 @@ test('v22 Rare set names migrate back to the original pair IDs without losing up
 
 const id = 'common/boots/autoRage';
 function enchanted(recipe, ranks) {
-  let gear = collect(startGear(4), { id, scraps: 0 });
+  let gear = collect(startGear(5), { id, scraps: 0 });
   gear = changeGear(gear,'equip',id);
   for (const color in gear.runes) gear.runes[color] = 500;
   for (let i = 0; i < ranks; i++)
@@ -87,12 +87,12 @@ test('Stillness gives identical rewards in a passive batch and individual attack
 
 test('Spirit changes tick amount for mana and frequency for energy', () => {
   assert.equal(resourceCapacity('warrior', 5), 125);
-  assert.equal(resourceCapacity('wizard', 5), 150);
+  assert.equal(resourceCapacity('wizard', 5), 300);
   assert.equal(resourceCapacity('rogue', 5), 110);
   assert.equal(resourceTick('warrior', 10), null);
-  assert.deepEqual(resourceTick('wizard', 10), { intervalMs: 2000, amount: 20 });
+  assert.deepEqual(resourceTick('wizard', 10), { intervalMs: 2000, amount: 50 });
   assert.deepEqual(resourceTick('rogue', 10), { intervalMs: 1000, amount: 20 });
   assert.equal(manualResourceChange('rogue', 100).delta, 0);
-  assert.ok(manualResourceChange('wizard', 100).delta < 0);
+  assert.equal(manualResourceChange('wizard', 100).delta,0);
   assert.equal(manualResourceChange('wizard', 0).delta, 0);
 });

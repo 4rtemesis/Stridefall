@@ -31,20 +31,20 @@ test('Echo rewards use total run earnings and slot unlocks survive successive re
   }
 });
 
-test('two ring slots share a unique pool and enchanting opens at Legacy 4', () => {
-  for(let level=0;level<=4;level++) {
+test('two ring slots share a unique pool and enchanting opens at Legacy 5', () => {
+  for(let level=0;level<=6;level++) {
     let gear={...startGear(level),highestDungeon:20,scraps:1000};
     gear.runes.crimson=40;
     const armor=items[0];
     gear=changeGear(collect(gear,{id:armor.id,scraps:0}),'equip',armor.id);
-    assert.equal(slots.filter(s=>slotRequirement(s)<=level).length,4+Number(level>=1)+Number(level>=3));
-    assert.equal(changeGear(gear,{recipe:'flurry'},armor.id).owned[armor.id].recipe,level>=4?'flurry':undefined);
+    assert.equal(slots.filter(s=>slotRequirement(s)<=level).length,4+Number(level>=4)+Number(level>=6));
+    assert.equal(changeGear(gear,{recipe:'flurry'},armor.id).owned[armor.id].recipe,level>=5?'flurry':undefined);
     const ring=craft(gear,{slot:'ring',rarity:'common'},()=>0);
-    if(!level){assert.equal(ring.gear,gear);continue;}
+    if(level<4){assert.equal(ring.gear,gear);continue;}
     gear=changeGear(ring.gear,'equip',ring.id);
     assert.equal(gear.equipped.ring,ring.id);
     gear=changeGear(gear,{ringSlot:'ring2'},ring.id);
-    assert.equal(gear.equipped[level>=3?'ring2':'ring'],ring.id);
+    assert.equal(gear.equipped[level>=6?'ring2':'ring'],ring.id);
     assert.equal(Object.values(gear.equipped).filter(id=>id===ring.id).length,1);
     assert.ok(craft(gear,{slot:'ring',rarity:'common'},()=>0).id !== ring.id);
   }
@@ -100,7 +100,7 @@ test('all six specializations respond to manual investment at both thresholds', 
   const pets = { familiarHits: { rat: 4 } };
   assert.ok(hit(fighter('familiarDamage', 25, { encounterId: '10' }), pets).damage > hit(fighter('familiarDamage', 25), pets).damage);
   assert.ok(hit(fighter('familiarDamage', 50), 'normal', true).damage > 2048n);
-  assert.equal(hit(fighter('abilityPower', 25), 'enrage').progress.cooldowns.enrage, 28000);
+  assert.equal(hit(fighter('abilityPower', 25), 'enrage').progress.cooldowns.enrage, 109000);
   assert.equal(hit(fighter('abilityPower', 50), 'crush').damage, 79872n);
   const gear = startGear(5);
   const id = 'epic/helmet/assassin';
@@ -122,7 +122,7 @@ test('offline results are identical with and without configured auto-casts', () 
 });
 
 test('unique rings modify the intended attacks and harvesting is independent of hit batching', () => {
-  const useRing = (p,id) => ({...p,gear:changeGear(collect({...p.gear,prestigeLevel:3},{id,scraps:0}),'equip',id)});
+  const useRing = (p,id) => ({...p,gear:changeGear(collect({...p.gear,prestigeLevel:4},{id,scraps:0}),'equip',id)});
   const bare = fighter('critical',0,{rage:0,floorId:'10',encounterId:'10',hp:1n});
   const normal = (p,action,steps=0,r=1)=>resolveAttack(p,action,steps,1000,()=>r);
   const lastLight = useRing(bare,'ring/hunter');

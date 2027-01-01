@@ -1,5 +1,5 @@
 import { familiarTypes } from './affinities.ts';
-import { combatBalance, familiarEconomy, roundShopCost, roundRatio } from './balance.ts';
+import { combatBalance, familiarEconomy, roundShopCost, roundEconomyPrice, roundRatio } from './balance.ts';
 
 export const familiarLevelCap = 1000;
 const enhancementLevels = [5, 10, ...Array.from({ length: 40 }, (_, i) => 25 * (i + 1))];
@@ -17,7 +17,7 @@ const recurringEnhancements = {
 // One tier-specific milestone tunes mature roster shares without changing unlock payback.
 const level75Multiplier = { rat: 2, wisp: 4, golem: 3, treant: 3, skeleton: 4, fae: 4, demon: 5, dragon: 5 };
 const enhancementMultiplier = (id: FamiliarId, level: number) =>
-  level < 25 || level % 25 !== 0 ? 2 : level < 75 ? 3 : level === 75 ? level75Multiplier[id] : level < 125 ? 4 : level < 200 ? 12 : 7;
+  level < 25 || level % 25 !== 0 ? 2 : level < 75 ? 3 : level === 75 ? level75Multiplier[id] : familiarEconomy.lateEnhancementMultiplier;
 export type FamiliarFamily = 'Beast' | 'Spirit' | 'Undead' | 'Fey' | 'Nature' | 'Construct' | 'Demon' | 'Dragonkin';
 
 const roster = [
@@ -56,7 +56,7 @@ export const familiars = roster.map(([id, name, family, glyph, interval, names],
     unlockCost: roundShopCost(unlockCost), index,
     baseDamage: baseDps * BigInt(interval),
     totals,
-    bladeCost: roundShopCost(totals[familiarEconomy.bladeLevel]),
+    bladeCost: roundEconomyPrice(totals[familiarEconomy.bladeLevel] * familiarEconomy.bladeCostPercent,100n),
     enhancements: enhancementLevels.map(level => {
       let upgradeName: string = names[namedLevels.indexOf(level)];
       if (!upgradeName) {
@@ -67,12 +67,18 @@ export const familiars = roster.map(([id, name, family, glyph, interval, names],
       }
       const required = BigInt(level);
       return { level, name: upgradeName, multiplier: enhancementMultiplier(id, level),
-        cost: roundShopCost(roundRatio(totals[level] * (required + 45n), required + 20n)) };
+        cost: roundEconomyPrice(totals[level] * (required + 45n), required + 20n) };
     }),
   };
 });
 
 export type Familiar = (typeof familiars)[number];
+
+// Existing saves may own later familiars with gaps in the roster.
+export function shopFamiliars(progress: FamiliarProgress) {
+  const next = familiars.find(f => !progress[f.id]?.level);
+  return familiars.filter(f => f === next || progress[f.id]?.level);
+}
 
 export const bladeNames = {
   rat: 'Swarm Blade', wisp: 'Spirit Blade', skeleton: 'Bone Blade', treant: 'Thorn Blade',
@@ -83,7 +89,7 @@ export const purchasedBladeRank = (state?: FamiliarState) => state?.bladeRank ??
 export function nextBlade(familiar: Familiar, state?: FamiliarState) {
   const rank = purchasedBladeRank(state) + 1;
   const level = rank * familiarEconomy.bladeLevel;
-  return level > familiarLevelCap ? undefined : { rank, level, cost: roundShopCost(roundRatio(familiar.totals[level] * familiarEconomy.bladeCostPercent, 100n)), unlocked: (state?.level ?? 0) >= level };
+  return level > familiarLevelCap ? undefined : { rank, level, cost: roundEconomyPrice(familiar.totals[level] * familiarEconomy.bladeCostPercent, 100n), unlocked: (state?.level ?? 0) >= level };
 }
 
 export function unmodifiedDps(familiar: Familiar, state?: FamiliarState) {
@@ -91,14 +97,14 @@ export function unmodifiedDps(familiar: Familiar, state?: FamiliarState) {
 }
 
 export const bladeEffects = {
-  rat: { perRank: 10, description: 'chance to apply poison' },
+  rat: { perRank: 1, description: 'chance to poison on auto-attacks' },
   wisp: { perRank: 10, description: 'resource generation' },
   golem: { perRank: 10, description: 'weapon damage' },
-  treant: { perRank: 10, description: 'familiar damage' },
+  treant: { perRank: 5, description: 'of familiar DPS on autos' },
   skeleton: { perRank: 0.5, description: 'crit multiplier' },
   fae: { perRank: 10, description: 'auto-attack speed' },
-  demon: { perRank: 20, description: 'auto damage at full resource' },
-  dragon: { perRank: 25, description: 'damage vs. guardians and bosses' },
+  demon: { perRank: 10, description: 'ability damage' },
+  dragon: { perRank: 25, description: 'ultimate damage' },
 };
 
 export type BladeLoadout = { equippedBlade?: FamiliarId; familiars: FamiliarProgress };
@@ -141,6 +147,7 @@ export function familiarOffer(familiar: Familiar, level: number, quantity: Purch
   };
   const nextCost = price(1);
   let count = Math.min(remaining, quantity === 'max' ? remaining : quantity - level % quantity);
+  if (!level && quantity !== 'max' && price(count) > essence) count = 1;
   if (quantity === 'max') {
     let low = 0;
     while (low < count) {

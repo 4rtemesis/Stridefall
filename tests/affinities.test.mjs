@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { damageTypes, affinityPercent, regionAffinity, statusImmunities, typedDamage } from '../src/dungeon/affinities.ts';
-import { familiars, bladeEffect } from '../src/dungeon/familiars.ts';
+import { familiars, shopFamiliars, bladeEffect } from '../src/dungeon/familiars.ts';
 import { collect, changeGear, itemById, items, salvagePreview, salvageSelected } from '../src/dungeon/equipment.ts';
 import { simulateOffline } from '../src/dungeon/offline.ts';
 import { abilityReady, ascend, buyUpgrade, currentEncounter, migrateCampaign, resolveAttack, serializeCampaign, startCampaign, strike, weaponType } from '../src/dungeon/progression.ts';
@@ -23,21 +23,29 @@ test('all eight damage types use exact neutral, weak and resistant arithmetic at
   assert.deepEqual(statusImmunities('Ghoul'),[]);
 });
 
-test('each recruitment gate is per run, including Max, while discovery survives rebirth', () => {
-  for (const f of familiars.slice(1)) {
-    const state = {...startCampaign(), dungeonIndex:f.index-1, essence:10n**120n, discoveredFamiliars:[f.id]};
-    for (const quantity of [1,10,100,'max']) assert.equal(buyUpgrade(state,{familiar:f.id,quantity}),state);
-    const entered = {...state,dungeonIndex:f.index};
-    assert.equal(entered.familiars[f.id],undefined);
-    const hired = buyUpgrade(entered,{familiar:f.id,quantity:1});
-    assert.equal(hired.essence,entered.essence-f.unlockCost);
-    const fresh = ascend({...hired,runEssence:10n**12n,prestigeUnlocked:true});
-    assert.ok(fresh.discoveredFamiliars.includes(f.id));
-    assert.equal(buyUpgrade({...fresh,essence:f.unlockCost},{familiar:f.id,quantity:1}).familiars[f.id],undefined);
+test('Dungeon 1 can recruit the entire roster in order; old roster gaps preserve owned familiars', () => {
+  let p = startCampaign();
+  for (const familiar of familiars) {
+    assert.deepEqual(shopFamiliars(p.familiars),familiars.slice(0,familiar.index+1));
+    const short = {...p,essence:familiar.unlockCost-1n};
+    assert.equal(buyUpgrade(short,{familiar:familiar.id,quantity:1}),short);
+    for (const quantity of [10,100,'max']) {
+      const recruited = buyUpgrade({...p,essence:familiar.unlockCost},{familiar:familiar.id,quantity});
+      assert.equal(recruited.familiars[familiar.id].level,1);
+      assert.equal(recruited.essence,0n);
+    }
+    p=buyUpgrade({...p,essence:familiar.unlockCost},{familiar:familiar.id,quantity:1});
+    assert.equal(p.familiars[familiar.id].level,1);
+    assert.equal(p.essence,0n);
+    assert.equal(p.dungeonIndex,0);
   }
+  assert.deepEqual(shopFamiliars({dragon:p.familiars.dragon}).map(f=>f.id),['rat','dragon']);
+  const fresh=ascend({...p,runEssence:10n**12n,prestigeUnlocked:true});
+  assert.deepEqual(shopFamiliars(fresh.familiars).map(f=>f.id),['rat']);
+  assert.ok(fresh.discoveredFamiliars.includes('dragon'));
 });
 
-test('weapon switching changes tap, auto and Terminate affinities while Crush, Exploit and familiars keep theirs', () => {
+test('weapon switching changes tap, auto and ultimate affinities while Crush, Exploit and familiars keep theirs', () => {
   const old = {...startCampaign(),dungeonIndex:4,weaponUpgrades:8,hp:1n,xp:1e8,rage:100,exploitReady:true,
     abilitySlots:['execute','crush','exploit','rupture','bloodFrenzy'],
     familiars:{rat:{level:100,enhancements:[],blade:true},golem:{level:100,enhancements:[],blade:true}}};
@@ -47,18 +55,18 @@ test('weapon switching changes tap, auto and Terminate affinities while Crush, E
   assert.equal(weaponType(crushing),'crushing');
   assert.equal(sharp.essence,crushing.essence);
   assert.equal(bladeEffect(sharp,'golem'),0);
-  for (const action of ['normal','auto','execute']) {
+  for (const action of ['normal','auto','ultimate']) {
     assert.equal(attack(sharp,action).hits[0].affinity,50);
     assert.equal(attack(crushing,action).hits[0].affinity,200);
   }
-  for (const action of ['ultimate','crush','exploit','rupture',{familiarHits:{golem:1,rat:1}}])
+  for (const action of ['execute','crush','exploit','rupture',{familiarHits:{golem:1,rat:1}}])
     assert.deepEqual(attack(sharp,action).hits.map(h=>h.affinity),attack(crushing,action).hits.map(h=>h.affinity));
   assert.equal(attack(sharp,'rupture').progress.bleeds.length,0);
   assert.equal(abilityReady(sharp,'bloodFrenzy',0),false);
   const ghoul={...sharp,encounterId:'3'};
   assert.equal(currentEncounter(ghoul).enemy.name,'Ghoul');
   assert.equal(attack(ghoul,'rupture').progress.bleeds.length,1);
-  assert.equal(attack(sharp,'ultimate').damage,attack({...sharp,dungeonIndex:0},'ultimate').damage);
+  assert.equal(attack(sharp,'ultimate').damage*2n,attack({...sharp,dungeonIndex:0},'ultimate').damage);
 });
 
 test('simultaneous familiar hits report their own damage and affinity', () => {
@@ -86,7 +94,7 @@ test('offline batches preserve half hits, mixed familiar types and the damage-to
   }
   const off=simulateOffline(start,0,30000,noCrit).progress;
   assert.equal(off.hp,p.hp);
-  assert.equal(off.essence,3000n+60n+7n);
+  assert.equal(off.essence,1200n+60n+7n);
   assert.equal(off.essence,p.essence);
   assert.equal(off.affinityRemainder,1);
   assert.equal(p.affinityRemainder,1);

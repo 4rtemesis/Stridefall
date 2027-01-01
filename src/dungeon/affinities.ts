@@ -8,9 +8,9 @@ export type Status = 'bleed' | 'poison' | 'burn';
 export const familiarTypes = { rat:'sharp', wisp:'holy', golem:'crushing', treant:'nature',
   skeleton:'frost', fae:'arcane', demon:'shadow', dragon:'fire' } as const satisfies Record<string,DamageType>;
 export const classAffinities = {
-  warrior:{resource:'rage', primary:'crushing', bond:'golem'}, deathKnight:{resource:'rage', primary:'frost', bond:'skeleton'}, paladin:{resource:'rage', primary:'holy', bond:'wisp'},
+  warrior:{resource:'rage', primary:'crushing', bond:'golem'}, deathKnight:{resource:'rage', primary:'sharp', bond:'skeleton'}, paladin:{resource:'rage', primary:'crushing', bond:'wisp'},
   wizard:{resource:'mana', primary:'arcane', bond:'fae'}, druid:{resource:'mana', primary:'nature', bond:'treant'}, warlock:{resource:'mana', primary:'shadow', bond:'demon'},
-  rogue:{resource:'energy', primary:'sharp', bond:'rat'}, monk:{resource:'energy', primary:'fire', bond:'dragon'}, hunter:{resource:'energy', primary:'adaptive', bond:'all'},
+  rogue:{resource:'energy', primary:'sharp', bond:'rat'}, monk:{resource:'energy', primary:'crushing', bond:'dragon'}, hunter:{resource:'energy', primary:'sharp', bond:'all'},
 } as const satisfies Record<string,{resource:'rage'|'mana'|'energy'; primary:DamageType|'adaptive'; bond:keyof typeof familiarTypes|'all'}>;
 
 type Profile = { weak: readonly DamageType[]; resistant: readonly DamageType[] };
